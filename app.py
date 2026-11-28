@@ -1,5 +1,4 @@
 import os
-import hmac
 import time
 import uuid
 import glob
@@ -7,31 +6,18 @@ import json
 import shutil
 import socket
 import tempfile
-import hashlib
 import ipaddress
 import subprocess
 import threading
-from datetime import timedelta
 from urllib.parse import urlparse
-from flask import Flask, request, jsonify, send_file, render_template, session, redirect
+from flask import Flask, request, jsonify, send_file, render_template
 
 app = Flask(__name__)
 DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 VERSION = "1.0.0"
-PASSWORD = os.environ.get("LUPO_PASSWORD", "")
 MAX_AGE = int(os.environ.get("LUPO_MAX_AGE_MINUTES", 60)) * 60
-
-# The session key comes from the password, so logins survive restarts
-# without another secret to configure, and changing the password logs everyone out.
-app.secret_key = hashlib.sha256(("lupo-session:" + PASSWORD).encode()).digest()
-app.config.update(
-    SESSION_COOKIE_SAMESITE="Lax",
-    # Render sets RENDER=true; its URLs are HTTPS-only, so the cookie can require HTTPS there
-    SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),
-    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
-)
 
 # Each download runs yt-dlp + ffmpeg; extra requests wait their turn instead of exhausting the server
 DOWNLOAD_SLOTS = threading.BoundedSemaphore(int(os.environ.get("LUPO_MAX_DOWNLOADS", 2)))
@@ -97,37 +83,6 @@ def ytdlp_error(result, url):
     return stderr.split("\n")[-1] if stderr else "yt-dlp failed without an error message"
 
 jobs = {}
-
-
-def password_fingerprint():
-    return hashlib.sha256(("lupo:" + PASSWORD).encode()).hexdigest()
-
-
-@app.before_request
-def require_password():
-    if not PASSWORD or request.path == "/login" or request.path.startswith("/static/"):
-        return None
-    if hmac.compare_digest(session.get("auth", ""), password_fingerprint()):
-        return None
-    if request.path.startswith("/api/"):
-        return jsonify({"error": "Password required"}), 401
-    return redirect("/login")
-
-
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    if not PASSWORD:
-        return redirect("/")
-    error = ""
-    if request.method == "POST":
-        if hmac.compare_digest(request.form.get("password", "").encode(), PASSWORD.encode()):
-            session.permanent = True
-            session["auth"] = password_fingerprint()
-            return redirect("/")
-        # ponytail: a 1s pause per wrong guess slows brute force; add real rate limiting if the URL gets attacked
-        time.sleep(1)
-        error = "wrong password, try again."
-    return render_template("login.html", error=error, version=VERSION), (401 if error else 200)
 
 
 def cleanup_old_files():

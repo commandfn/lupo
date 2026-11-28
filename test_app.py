@@ -5,23 +5,6 @@ import time
 import app
 
 
-def test_password():
-    c = app.app.test_client()
-    app.PASSWORD = ""
-    assert c.get("/").status_code == 200
-    app.PASSWORD = "secret"
-    assert c.get("/").headers["Location"].endswith("/login")
-    assert c.get("/api/status/x").status_code == 401
-    assert c.get("/login").status_code == 200
-    assert c.get("/static/favicon.svg").status_code == 200
-    assert c.post("/login", data={"password": "wrong"}).status_code == 401
-    assert c.post("/login", data={"password": "secret"}).status_code == 302
-    assert c.get("/").status_code == 200  # session cookie kept by the client
-    app.PASSWORD = "changed"
-    assert c.get("/").status_code == 302  # changing the password logs everyone out
-    app.PASSWORD = ""
-
-
 def test_cleanup():
     old = os.path.join(app.DOWNLOAD_DIR, "testold.mp4")
     new = os.path.join(app.DOWNLOAD_DIR, "testnew.mp4")
@@ -72,7 +55,6 @@ def test_security():
 
 
 if __name__ == "__main__":
-    test_password()
     test_cleanup()
     test_options()
     test_security()
