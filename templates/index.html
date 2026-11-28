@@ -28,7 +28,66 @@
       --accent: #e85d2a;
       --success: #22c55e;
       --error: #ef4444;
+      --fg-faint: #8a8a93; /* --fg-dim fails WCAG AA for text */
+      --surface: #18181b;
+      --surface-raised: #1c1c20;
+      --surface-hover: #232328;
+      --track: #111114;
+      --dialog-bg: #141416;
+      --popup-bg: #0b0b0d;
+      --border-strong: #3f3f46;
+      --hover-tint: rgba(255, 255, 255, 0.04);
+      --focus-ring: rgba(255, 255, 255, 0.08);
+      --skeleton-a: #18181c;
+      --skeleton-b: #222228;
+      --link: #4f6ef7;
+      --link-hover: #748ffc;
+      --info: #cbd5e1;
+      --switch-off: #2e2e36;
+      --primary-hover: #e4e4e7;
+      --shadow: rgba(0, 0, 0, 0.85);
+      --backdrop: rgba(0, 0, 0, 0.65);
       --font-mono: 'IBM Plex Mono', monospace;
+      color-scheme: dark;
+    }
+    :root[data-theme="light"] {
+      --bg: #fafafa;
+      --fg: #18181b;
+      --fg-muted: #52525b;
+      --fg-subtle: #71717a;
+      --fg-dim: #71717a;
+      --card-bg: #ffffff;
+      --card-border: #e4e4e7;
+      --card-hover: #f4f4f5;
+      --input-bg: #ffffff;
+      --input-border: #d4d4d8;
+      --pill-bg: #f4f4f5;
+      --pill-active-bg: #18181b;
+      --pill-active-fg: #fafafa;
+      --chip-bg: #f4f4f5;
+      --chip-border: #d4d4d8;
+      --success: #15803d;
+      --error: #b91c1c;
+      --fg-faint: #63636b;
+      --surface: #ffffff;
+      --surface-raised: #f4f4f5;
+      --surface-hover: #e9e9ec;
+      --track: #f0f0f2;
+      --dialog-bg: #ffffff;
+      --popup-bg: #ffffff;
+      --border-strong: #c4c4cc;
+      --hover-tint: rgba(0, 0, 0, 0.04);
+      --focus-ring: rgba(0, 0, 0, 0.06);
+      --skeleton-a: #ececef;
+      --skeleton-b: #f6f6f7;
+      --link: #3b5bdb;
+      --link-hover: #2f4ac0;
+      --info: #475569;
+      --switch-off: #d4d4d8;
+      --primary-hover: #3f3f46;
+      --shadow: rgba(0, 0, 0, 0.12);
+      --backdrop: rgba(0, 0, 0, 0.35);
+      color-scheme: light;
     }
 
     * {
@@ -75,7 +134,7 @@
       width: 38px;
       height: 38px;
       border-radius: 50%;
-      background: #151518;
+      background: var(--surface);
       border: 1px solid var(--card-border);
       color: var(--fg-muted);
       display: flex;
@@ -85,9 +144,9 @@
       transition: all 0.2s;
     }
     .circle-btn:hover {
-      background: #202024;
+      background: var(--surface-hover);
       color: var(--fg);
-      border-color: #3f3f46;
+      border-color: var(--border-strong);
     }
 
     /* Dropdown trigger button */
@@ -109,7 +168,7 @@
     }
     .dropdown-trigger:hover {
       color: var(--fg);
-      background: #161618;
+      background: var(--surface);
     }
     .dropdown-trigger.active {
       color: var(--fg);
@@ -119,7 +178,7 @@
       width: 24px;
       height: 24px;
       border-radius: 50%;
-      background: #242428;
+      background: var(--surface-hover);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -128,7 +187,7 @@
     }
     .dropdown-trigger:hover .trigger-circle,
     .dropdown-trigger.active .trigger-circle {
-      background: #2d2d32;
+      background: var(--border-strong);
       color: var(--fg);
     }
 
@@ -140,11 +199,11 @@
       transform: translateX(-50%) translateY(-8px) scale(0.98);
       width: 600px;
       max-width: calc(100vw - 32px);
-      background: #0b0b0d;
-      border: 1px solid #242428;
+      background: var(--popup-bg);
+      border: 1px solid var(--card-border);
       border-radius: 14px;
       padding: 18px 20px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+      box-shadow: 0 20px 50px var(--shadow);
       z-index: 100;
       opacity: 0;
       pointer-events: none;
@@ -167,13 +226,13 @@
 
     .service-tag {
       padding: 4px 10px;
-      background: #121215;
-      border: 1px solid #222227;
+      background: var(--surface);
+      border: 1px solid var(--card-border);
       border-radius: 6px;
       font-family: var(--font-mono);
       font-size: 0.75rem;
       font-weight: 500;
-      color: #e4e4e7;
+      color: var(--fg);
       letter-spacing: -0.01em;
       text-decoration: none;
       cursor: pointer;
@@ -181,9 +240,9 @@
       transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
     .service-tag:hover {
-      background: #1a1a20;
-      border-color: #36363e;
-      color: #ffffff;
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--fg);
     }
 
     .services-note {
@@ -195,13 +254,13 @@
       font-weight: 500;
     }
     .services-note a {
-      color: #4f6ef7;
+      color: var(--link);
       text-decoration: underline;
       text-underline-offset: 3px;
       white-space: nowrap;
     }
     .services-note a:hover {
-      color: #748ffc;
+      color: var(--link-hover);
     }
 
     .services-disclaimer {
@@ -394,8 +453,8 @@
       transition: border-color 0.2s, box-shadow 0.2s;
     }
     .input-box:focus-within {
-      border-color: #52525b;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+      border-color: var(--fg-subtle);
+      box-shadow: 0 0 0 1px var(--focus-ring);
     }
 
     .input-icon {
@@ -432,7 +491,7 @@
     .input-hint {
       margin: 8px 4px 0;
       font-size: 0.72rem;
-      color: #8a8a93;
+      color: var(--fg-faint);
     }
 
     /* Controls Row: Formats and Fetch */
@@ -447,7 +506,7 @@
 
     .mode-group {
       display: inline-flex;
-      background: #111114;
+      background: var(--track);
       border: 1px solid var(--card-border);
       border-radius: 10px;
       padding: 3px;
@@ -472,7 +531,7 @@
     }
     .mode-btn:hover:not(.active) {
       color: var(--fg);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--hover-tint);
     }
     .mode-btn.active {
       background: var(--pill-active-bg);
@@ -490,7 +549,7 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      background: #18181b;
+      background: var(--surface);
       border: 1px solid var(--card-border);
       border-radius: 10px;
       padding: 8px 18px;
@@ -503,8 +562,8 @@
       letter-spacing: -0.01em;
     }
     .fetch-btn:hover {
-      background: #232328;
-      border-color: #3f3f46;
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
     }
     .fetch-btn:active {
       transform: scale(0.98);
@@ -544,7 +603,7 @@
       aspect-ratio: 16 / 9;
       border-radius: 8px;
       overflow: hidden;
-      background: #1c1c20;
+      background: var(--surface-raised);
       flex-shrink: 0;
       position: relative;
     }
@@ -576,14 +635,14 @@
 
     /* Shimmer loading */
     .card-thumb.loading {
-      background: linear-gradient(90deg, #18181c 25%, #222228 50%, #18181c 75%);
+      background: linear-gradient(90deg, var(--skeleton-a) 25%, var(--skeleton-b) 50%, var(--skeleton-a) 75%);
       background-size: 200% 100%;
       animation: shimmer 1.4s infinite;
     }
     .skeleton-line {
       height: 12px;
       border-radius: 4px;
-      background: linear-gradient(90deg, #18181c 25%, #222228 50%, #18181c 75%);
+      background: linear-gradient(90deg, var(--skeleton-a) 25%, var(--skeleton-b) 50%, var(--skeleton-a) 75%);
       background-size: 200% 100%;
       animation: shimmer 1.4s infinite;
       margin-bottom: 8px;
@@ -634,7 +693,7 @@
       padding: 6px 14px;
       border: 1px solid var(--card-border);
       border-radius: 8px;
-      background: #1c1c20;
+      background: var(--surface-raised);
       color: var(--fg);
       font-family: var(--font-mono);
       font-size: 0.74rem;
@@ -643,8 +702,8 @@
       transition: all 0.2s;
     }
     .card-btn:hover {
-      background: #27272e;
-      border-color: #3f3f46;
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
     }
     /* The one main action on a card uses the light "selected" pill */
     .card-btn.primary {
@@ -659,15 +718,15 @@
       font-weight: 600;
     }
     .card-btn.primary:hover {
-      background: #e4e4e7;
-      border-color: #e4e4e7;
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
     }
     .q-select {
       min-height: 36px;
       padding: 0 30px 0 12px;
       border: 1px solid var(--card-border);
       border-radius: 8px;
-      background: #1c1c20 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23a1a1aa' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") no-repeat right 11px center;
+      background: var(--surface-raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23a1a1aa' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") no-repeat right 11px center;
       color: var(--fg);
       font-family: var(--font-mono);
       font-size: 0.74rem;
@@ -675,7 +734,7 @@
       appearance: none;
       cursor: pointer;
     }
-    .q-select:hover { border-color: #3f3f46; }
+    .q-select:hover { border-color: var(--border-strong); }
     .q-select:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
     .card-format {
       font-size: 0.72rem;
@@ -699,7 +758,7 @@
       align-items: center;
       gap: 6px;
     }
-    .card-status.downloading { color: #cbd5e1; }
+    .card-status.downloading { color: var(--info); }
     .card-status.done { color: var(--success); }
     .card-status.error { color: var(--error); }
 
@@ -738,7 +797,7 @@
       padding: 10px;
       border: 1px solid var(--card-border);
       border-radius: 10px;
-      background: #18181c;
+      background: var(--surface);
       color: var(--fg);
       font-family: var(--font-mono);
       font-size: 0.82rem;
@@ -747,8 +806,8 @@
       transition: all 0.2s;
     }
     .dl-all-btn:hover {
-      background: #222228;
-      border-color: #3f3f46;
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
     }
 
     /* Spinner */
@@ -756,8 +815,8 @@
       display: inline-block;
       width: 12px;
       height: 12px;
-      border: 2px solid rgba(255, 255, 255, 0.2);
-      border-top-color: #fff;
+      border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+      border-top-color: currentColor;
       border-radius: 50%;
       animation: spin 0.6s linear infinite;
     }
@@ -769,7 +828,7 @@
       text-align: center;
       font-size: 0.74rem;
       line-height: 1.7;
-      color: #8a8a93; /* --fg-dim failed WCAG AA on this background */
+      color: var(--fg-faint);
       font-family: var(--font-mono);
       font-weight: 500;
     }
@@ -777,7 +836,7 @@
       color: var(--fg-muted);
     }
     .footer-version {
-      color: #8a8a93;
+      color: var(--fg-faint);
     }
     .footer a {
       color: inherit;
@@ -818,17 +877,16 @@
       height: min(640px, calc(100dvh - 32px));
       max-width: none;
       max-height: none;
-      background: #141416;
+      background: var(--dialog-bg);
       color: var(--fg);
       border: 1px solid var(--card-border);
       border-radius: 16px;
-      box-shadow: 0 30px 70px rgba(0, 0, 0, 0.9);
+      box-shadow: 0 30px 70px var(--shadow);
       overflow: hidden;
-      color-scheme: dark;
       font-family: var(--font-mono);
     }
     dialog.settings::backdrop {
-      background: rgba(0, 0, 0, 0.65);
+      background: var(--backdrop);
     }
     dialog.settings[open] {
       animation: settingsIn 0.18s ease both;
@@ -851,7 +909,7 @@
       flex-direction: column;
       gap: 4px;
       padding: 22px 12px;
-      background: #111114;
+      background: var(--track);
       border-right: 1px solid var(--card-border);
     }
     .settings-heading {
@@ -866,7 +924,7 @@
       display: block;
       margin-bottom: 2px;
       font-size: 0.74rem;
-      color: #8a8a93;
+      color: var(--fg-faint);
     }
     .settings-tab {
       display: flex;
@@ -887,7 +945,7 @@
     }
     .settings-tab:hover {
       color: var(--fg);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--hover-tint);
     }
     .settings-tab.active {
       background: var(--pill-active-bg);
@@ -899,7 +957,7 @@
       display: grid;
       place-items: center;
       border-radius: 7px;
-      background: #1c1c20;
+      background: var(--surface-raised);
       border: 1px solid var(--card-border);
     }
     .settings-tab.active .settings-tab-icon {
@@ -920,18 +978,18 @@
     .settings-body {
       overflow-y: auto;
       scrollbar-width: thin;
-      scrollbar-color: #3f3f46 transparent;
+      scrollbar-color: var(--border-strong) transparent;
       padding: 26px 64px 28px 28px;
     }
     /* Thin scrollbar for Safari/older Chrome; others use scrollbar-width above */
     .settings-body::-webkit-scrollbar { width: 8px; }
     .settings-body::-webkit-scrollbar-track { background: transparent; }
     .settings-body::-webkit-scrollbar-thumb {
-      background: #3f3f46;
+      background: var(--border-strong);
       border-radius: 4px;
-      border: 2px solid #141416;
+      border: 2px solid var(--dialog-bg);
     }
-    .settings-body::-webkit-scrollbar-thumb:hover { background: #52525b; }
+    .settings-body::-webkit-scrollbar-thumb:hover { background: var(--fg-subtle); }
 
     .setting {
       border: none;
@@ -961,7 +1019,7 @@
       flex-wrap: wrap;
       gap: 3px;
       padding: 3px;
-      background: #111114;
+      background: var(--track);
       border: 1px solid var(--card-border);
       border-radius: 10px;
     }
@@ -990,7 +1048,7 @@
     }
     .seg label:hover span {
       color: var(--fg);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--hover-tint);
     }
     .seg input:checked + span {
       background: var(--pill-active-bg);
@@ -1025,7 +1083,7 @@
       height: 26px;
       margin: 0;
       border-radius: 13px;
-      background: #2e2e36;
+      background: var(--switch-off);
       cursor: pointer;
       transition: background-color 0.15s;
     }
@@ -1104,6 +1162,14 @@
       .fetch-btn { width: 100%; justify-content: center; }
     }
   </style>
+  <script>
+    // Runs before the page paints, so a light theme doesn't flash dark first
+    function applyTheme(choice) {
+      const light = choice === 'light' || (choice !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches);
+      document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    }
+    try { applyTheme(JSON.parse(localStorage.getItem('lupo-settings') || '{}').theme); } catch (_) { applyTheme('auto'); }
+  </script>
 </head>
 <body>
 
@@ -1374,6 +1440,15 @@
           </span>
           metadata
         </button>
+        <button type="button" class="settings-tab" data-tab="appearance" aria-current="false" onclick="showSettingsTab('appearance')">
+          <span class="settings-tab-icon">
+            <!-- half-filled circle: light and dark -->
+            <svg width="15" height="15" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <path d="M16 2a14 14 0 100 28 14 14 0 000-28zm0 26V4a12 12 0 010 24z"/>
+            </svg>
+          </span>
+          appearance
+        </button>
       </nav>
 
       <button type="button" class="close-btn settings-close" onclick="closeSettings()" aria-label="Close settings">
@@ -1486,6 +1561,18 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
           </fieldset>
         </section>
 
+        <section class="settings-panel" data-panel="appearance" hidden>
+          <fieldset class="setting">
+            <legend>theme</legend>
+            <div class="seg">
+              <label><input type="radio" name="theme" value="auto"><span>auto</span></label>
+              <label><input type="radio" name="theme" value="light"><span>light</span></label>
+              <label><input type="radio" name="theme" value="dark"><span>dark</span></label>
+            </div>
+            <p class="setting-hint">auto follows your device's light or dark mode.</p>
+          </fieldset>
+        </section>
+
         <div class="settings-foot">
           <p class="setting-hint">saved in this browser and used for every download.</p>
           <button type="button" class="card-btn" onclick="resetSettings()">reset to defaults</button>
@@ -1554,6 +1641,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       quality: 'max', codec: 'h264', container: 'auto',
       audio_format: 'mp3', audio_bitrate: '192',
       embed_metadata: true, embed_thumbnail: false, embed_subs: false, sponsorblock: false,
+      theme: 'auto',
     };
     const settingsDialog = document.getElementById('settingsDialog');
     const settingsForm = document.getElementById('settingsForm');
@@ -1583,12 +1671,14 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         settings[key] = typeof DEFAULT_SETTINGS[key] === 'boolean' ? field.checked : field.value;
       }
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+      applyTheme(settings.theme);
       fillSettingsForm();
     }
 
     function resetSettings() {
       settings = { ...DEFAULT_SETTINGS };
       try { localStorage.removeItem(SETTINGS_KEY); } catch (_) {}
+      applyTheme(settings.theme);
       fillSettingsForm();
     }
 
@@ -1613,6 +1703,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
     }
 
     settingsForm.addEventListener('change', saveSettings);
+    matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(settings.theme));
     // A click on the dialog element itself (not its contents) is a click on the backdrop
     settingsDialog.addEventListener('click', e => { if (e.target === settingsDialog) closeSettings(); });
 
