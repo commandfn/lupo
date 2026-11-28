@@ -388,9 +388,9 @@
       border: 1.5px solid var(--input-border);
       border-radius: 12px;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       padding: 0 16px;
-      height: 48px;
+      min-height: 48px;
       transition: border-color 0.2s, box-shadow 0.2s;
     }
     .input-box:focus-within {
@@ -404,21 +404,35 @@
       align-items: center;
       justify-content: center;
       margin-right: 12px;
+      margin-top: 16px; /* centered on the first line of links */
       flex-shrink: 0;
     }
 
-    .input-box input {
+    /* Grows with each pasted link (up to ~10 lines, then scrolls) */
+    .input-box textarea {
       flex: 1;
+      min-width: 0;
+      padding: 13px 0;
       background: transparent;
       border: none;
       outline: none;
+      resize: none;
       color: var(--fg);
       font-family: var(--font-mono);
       font-size: 0.88rem;
       font-weight: 500;
+      line-height: 22px;
+      max-height: 246px;
+      overflow-y: auto;
+      overflow-wrap: anywhere;
     }
-    .input-box input::placeholder {
+    .input-box textarea::placeholder {
       color: var(--fg-subtle);
+    }
+    .input-hint {
+      margin: 8px 4px 0;
+      font-size: 0.72rem;
+      color: #8a8a93;
     }
 
     /* Controls Row: Formats and Fetch */
@@ -1268,8 +1282,9 @@
             <path d="M12.74 22.46a4 4 0 01-5.66-5.66l4.24-4.24a4 4 0 015.66 0l.71.71 1.41-1.42-.71-.7a6 6 0 00-8.48 0l-4.25 4.24a6 6 0 008.49 8.49l1.41-1.42-1.41-1.41z"/>
           </svg>
         </span>
-        <input type="text" id="urls" placeholder="paste the link here" autocomplete="off" spellcheck="false">
+        <textarea id="urls" rows="1" placeholder="paste one or more links, one per line" aria-label="Links to download" aria-describedby="urlHint" autocomplete="off" spellcheck="false"></textarea>
       </div>
+      <p class="input-hint" id="urlHint">enter to fetch · shift+enter for a new line</p>
     </div>
 
     <!-- Controls Row -->
@@ -1688,12 +1703,54 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
     }
 
     const inputField = document.getElementById('urls');
+    const urlHint = document.getElementById('urlHint');
+    const MAX_LINKS = 50;
+
+    // Grow the box to fit its lines and show how many links it holds
+    function updateLinkBox() {
+      inputField.style.height = 'auto';
+      inputField.style.height = inputField.scrollHeight + 'px';
+      const count = parseUrls(inputField.value).length;
+      urlHint.textContent = count > 1
+        ? `${Math.min(count, MAX_LINKS)} links${count > MAX_LINKS ? ` (only the first ${MAX_LINKS} are fetched)` : ''} · enter to fetch all`
+        : 'enter to fetch · shift+enter for a new line';
+    }
+
+    inputField.addEventListener('input', updateLinkBox);
     inputField.addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         go();
       }
     });
+
+    async function fetchInfo(idx) {
+      try {
+        const res = await fetch('/api/info', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: cardData[idx].url }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          cardData[idx] = { ...cardData[idx], status: 'info-error', error: data.error };
+        } else {
+          cardData[idx] = {
+            ...cardData[idx],
+            status: 'ready',
+            title: data.title || '',
+            thumbnail: data.thumbnail || '',
+            duration: data.duration,
+            uploader: data.uploader || '',
+            formats: data.formats || [],
+            selectedFormatId: defaultFormatId(data.formats || []),
+          };
+        }
+      } catch (err) {
+        cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
+      }
+      renderCard(idx);
+    }
 
     async function go() {
       let rawText = inputField.value.trim();
@@ -1705,11 +1762,12 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
           if (clipText && clipText.includes('http')) {
             rawText = clipText.trim();
             inputField.value = rawText;
+            updateLinkBox();
           }
         } catch (_) {}
       }
 
-      const urls = parseUrls(rawText);
+      let urls = parseUrls(rawText);
       if (!urls.length) {
         inputField.focus();
         return;
@@ -1739,38 +1797,17 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         }
       }
 
-      for (let i = 0; i < urls.length; i++) {
-        const url = urls[i];
-        const idx = cardData.length;
+      // Show every card right away, then look them up 3 at a time
+      urls = [...new Set(urls)].slice(0, MAX_LINKS);
+      urls.forEach(url => {
         cardData.push({ url, status: 'loading' });
-        renderCard(idx);
-
-        try {
-          const res = await fetch('/api/info', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url }),
-          });
-          const data = await res.json();
-          if (data.error) {
-            cardData[idx] = { ...cardData[idx], status: 'info-error', error: data.error };
-          } else {
-            cardData[idx] = {
-              ...cardData[idx],
-              status: 'ready',
-              title: data.title || '',
-              thumbnail: data.thumbnail || '',
-              duration: data.duration,
-              uploader: data.uploader || '',
-              formats: data.formats || [],
-              selectedFormatId: defaultFormatId(data.formats || []),
-            };
-          }
-        } catch (err) {
-          cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
-        }
-        renderCard(idx);
-      }
+        renderCard(cardData.length - 1);
+      });
+      let next = 0;
+      const worker = async () => {
+        while (next < cardData.length) await fetchInfo(next++);
+      };
+      await Promise.all(Array.from({ length: Math.min(3, cardData.length) }, worker));
 
       if (cardData.filter(c => c.status === 'ready').length > 1) {
         renderDownloadAll();
@@ -1901,7 +1938,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       const bar = document.createElement('div');
       bar.id = 'dl-all-bar';
       bar.className = 'dl-all-bar';
-      bar.innerHTML = `<button type="button" class="dl-all-btn" onclick="dlAll()">Download All</button>`;
+      bar.innerHTML = `<button type="button" class="dl-all-btn" onclick="dlAll()">${downloadAllLabel()}</button>`;
       document.getElementById('cards').appendChild(bar);
     }
 
@@ -1984,9 +2021,13 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       a.click();
     }
 
+    function downloadAllLabel() {
+      return `download all ${cardData.filter(c => c.status === 'ready').length}`;
+    }
+
     async function dlAll() {
       const btn = document.querySelector('.dl-all-btn');
-      if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
+      if (btn) { btn.disabled = true; btn.textContent = 'starting downloads'; }
 
       for (let i = 0; i < cardData.length; i++) {
         if (cardData[i].status === 'ready') {
@@ -1994,7 +2035,9 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         }
       }
 
-      if (btn) { btn.disabled = false; btn.textContent = 'Download All'; }
+      // Everything has started; the button comes back only if some cards are still waiting
+      const left = cardData.filter(c => c.status === 'ready').length;
+      if (btn) { btn.disabled = left === 0; btn.textContent = left ? downloadAllLabel() : 'all downloads started'; }
     }
   </script>
 </body>
