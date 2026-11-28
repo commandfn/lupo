@@ -1,0 +1,1958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lupo</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #121214;
+      --fg: #f4f4f5;
+      --fg-muted: #a1a1aa;
+      --fg-subtle: #71717a;
+      --fg-dim: #52525b;
+      --card-bg: #18181b;
+      --card-border: #27272c;
+      --card-hover: #202025;
+      --input-bg: #161619;
+      --input-border: #2c2c32;
+      --pill-bg: #161619;
+      --pill-active-bg: #f4f4f5;
+      --pill-active-fg: #121214;
+      --chip-bg: #202025;
+      --chip-border: #2e2e36;
+      --accent: #e85d2a;
+      --success: #22c55e;
+      --error: #ef4444;
+      --font-mono: 'IBM Plex Mono', monospace;
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: var(--font-mono);
+      font-weight: 500;
+      background: var(--bg);
+      color: var(--fg);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Navigation Bar */
+    .top-bar {
+      width: 100%;
+      max-width: 1100px;
+      padding: 24px 28px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      position: relative;
+      z-index: 50;
+    }
+
+    .top-actions-right {
+      position: absolute;
+      right: 28px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .circle-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: #151518;
+      border: 1px solid var(--card-border);
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .circle-btn:hover {
+      background: #202024;
+      color: var(--fg);
+      border-color: #3f3f46;
+    }
+
+    /* Dropdown trigger button */
+    .dropdown-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: transparent;
+      border: none;
+      color: var(--fg-muted);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 6px 14px 6px 8px;
+      border-radius: 999px;
+      transition: color 0.18s ease, background-color 0.18s ease;
+      letter-spacing: -0.01em;
+    }
+    .dropdown-trigger:hover {
+      color: var(--fg);
+      background: #161618;
+    }
+    .dropdown-trigger.active {
+      color: var(--fg);
+    }
+
+    .trigger-circle {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #242428;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--fg-muted);
+      transition: background-color 0.18s ease, color 0.18s ease;
+    }
+    .dropdown-trigger:hover .trigger-circle,
+    .dropdown-trigger.active .trigger-circle {
+      background: #2d2d32;
+      color: var(--fg);
+    }
+
+    /* Supported Services Pop-up (not a modal) */
+    .services-popup {
+      position: fixed;
+      top: 62px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px) scale(0.98);
+      width: 600px;
+      max-width: calc(100vw - 32px);
+      background: #0b0b0d;
+      border: 1px solid #242428;
+      border-radius: 14px;
+      padding: 18px 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+      z-index: 100;
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.2s;
+    }
+    .services-popup.open {
+      opacity: 1;
+      pointer-events: auto;
+      visibility: visible;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+
+    .services-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .service-tag {
+      padding: 4px 10px;
+      background: #121215;
+      border: 1px solid #222227;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: #e4e4e7;
+      letter-spacing: -0.01em;
+      text-decoration: none;
+      cursor: pointer;
+      display: inline-block;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .service-tag:hover {
+      background: #1a1a20;
+      border-color: #36363e;
+      color: #ffffff;
+    }
+
+    .services-note {
+      margin-top: 14px;
+      font-size: 0.7rem;
+      line-height: 1.5;
+      color: var(--fg-subtle);
+      font-family: var(--font-mono);
+      font-weight: 500;
+    }
+    .services-note a {
+      color: #4f6ef7;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      white-space: nowrap;
+    }
+    .services-note a:hover {
+      color: #748ffc;
+    }
+
+    .services-disclaimer {
+      margin-top: 6px;
+      font-size: 0.7rem;
+      line-height: 1.5;
+      color: var(--fg-dim);
+      font-family: var(--font-mono);
+      font-weight: 500;
+    }
+
+    /* Click-outside catcher without modal dimming */
+    .popup-outside-catcher {
+      position: fixed;
+      inset: 0;
+      background: transparent;
+      z-index: 90;
+      display: none;
+    }
+    .popup-outside-catcher.open {
+      display: block;
+    }
+
+    /* Keep background unblurred when pop-up is open */
+
+    /* Main Content */
+    .main-wrapper {
+      width: 100%;
+      max-width: 640px;
+      padding: 30px 20px 80px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      flex: 1;
+      justify-content: center;
+    }
+
+    /* Mascot */
+    .mascot {
+      margin-bottom: -16px;
+      position: relative;
+      z-index: 4;
+      user-select: none;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+      animation: corgiIntro 0.75s cubic-bezier(0.34, 1.56, 0.64, 1) 0.15s both;
+    }
+    .mascot:hover,
+    .main-wrapper:has(.input-box:focus-within) .mascot {
+      transform: translateY(-5px);
+    }
+    .mascot.boop {
+      animation: corgiBoop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .corgi-svg {
+      overflow: visible;
+      transition: transform 0.18s ease-out;
+    }
+    .corgi-eye-track {
+      transition: transform 0.08s ease-out;
+    }
+
+    /* Intro Choreography */
+    .top-bar {
+      animation: fadeDownIntro 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    .input-container {
+      animation: fadeUpIntro 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.05s both;
+    }
+    .controls-row {
+      animation: fadeUpIntro 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.25s both;
+    }
+    .footer {
+      animation: fadeUpIntro 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
+    }
+
+    @keyframes fadeUpIntro {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes fadeDownIntro {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes corgiIntro {
+      0% { opacity: 0; transform: translateY(34px) scale(0.9); }
+      65% { opacity: 1; transform: translateY(-6px) scale(1.03); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes corgiBoop {
+      0% { transform: translateY(-5px) scale(1); }
+      35% { transform: translateY(3px) scale(1.06, 0.92); }
+      70% { transform: translateY(-8px) scale(0.98, 1.03); }
+      100% { transform: translateY(-5px) scale(1); }
+    }
+
+    /* Idle & Hover SVG Animations */
+    .corgi-ear-left {
+      transform-origin: 60px 48px;
+      animation: earTwitchLeft 5.5s ease-in-out infinite;
+    }
+    .corgi-ear-right {
+      transform-origin: 120px 48px;
+      animation: earTwitchRight 6.2s ease-in-out infinite;
+    }
+    .corgi-eyes {
+      transform-origin: 90px 76px;
+      animation: eyeBlink 4.8s ease-in-out infinite;
+    }
+    .corgi-tongue {
+      transform-origin: 90px 98px;
+      animation: tonguePant 2.4s ease-in-out infinite;
+    }
+    .corgi-paw-left,
+    .corgi-paw-right {
+      transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .mascot:hover .corgi-ear-left {
+      animation: earWiggleLeft 0.55s ease-in-out infinite alternate;
+    }
+    .mascot:hover .corgi-ear-right {
+      animation: earWiggleRight 0.55s ease-in-out infinite alternate;
+    }
+    .mascot:hover .corgi-tongue {
+      animation: tonguePantFast 0.45s ease-in-out infinite;
+    }
+    .mascot:hover .corgi-paw-left {
+      transform: translateY(-2px) rotate(-3deg);
+    }
+    .mascot:hover .corgi-paw-right {
+      transform: translateY(-2px) rotate(3deg);
+    }
+
+    @keyframes earTwitchLeft {
+      0%, 88%, 100% { transform: rotate(0deg); }
+      92% { transform: rotate(-6deg); }
+      96% { transform: rotate(2deg); }
+    }
+    @keyframes earTwitchRight {
+      0%, 84%, 100% { transform: rotate(0deg); }
+      89% { transform: rotate(6deg); }
+      94% { transform: rotate(-2deg); }
+    }
+    @keyframes earWiggleLeft {
+      from { transform: rotate(-5deg); }
+      to { transform: rotate(4deg); }
+    }
+    @keyframes earWiggleRight {
+      from { transform: rotate(5deg); }
+      to { transform: rotate(-4deg); }
+    }
+    @keyframes eyeBlink {
+      0%, 92%, 100% { transform: scaleY(1); }
+      95% { transform: scaleY(0.12); }
+    }
+    @keyframes tonguePant {
+      0%, 100% { transform: scaleY(1); }
+      50% { transform: scaleY(1.06); }
+    }
+    @keyframes tonguePantFast {
+      0%, 100% { transform: translateY(0) scaleY(1); }
+      50% { transform: translateY(1.5px) scaleY(1.1); }
+    }
+    .mascot img {
+      width: 112px;
+      height: auto;
+      display: block;
+      filter: drop-shadow(0 0 20px rgba(255, 255, 255, 0.05));
+    }
+
+    /* Input Area */
+    .input-container {
+      width: 100%;
+      margin-bottom: 12px;
+    }
+
+    .input-box {
+      width: 100%;
+      background: var(--input-bg);
+      border: 1.5px solid var(--input-border);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      height: 48px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .input-box:focus-within {
+      border-color: #52525b;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    .input-icon {
+      color: var(--fg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-right: 12px;
+      flex-shrink: 0;
+    }
+
+    .input-box input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 0.88rem;
+      font-weight: 500;
+    }
+    .input-box input::placeholder {
+      color: var(--fg-subtle);
+    }
+
+    /* Controls Row: Formats and Fetch */
+    .controls-row {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .mode-group {
+      display: inline-flex;
+      background: #111114;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .mode-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: transparent;
+      border: none;
+      border-radius: 7px;
+      padding: 6px 14px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--fg-muted);
+      cursor: pointer;
+      transition: all 0.18s ease;
+      letter-spacing: -0.01em;
+    }
+    .mode-btn:hover:not(.active) {
+      color: var(--fg);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .mode-btn.active {
+      background: var(--pill-active-bg);
+      color: var(--pill-active-fg);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    }
+    .mode-btn .btn-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.95rem;
+    }
+
+    .fetch-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #18181b;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 8px 18px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--fg);
+      cursor: pointer;
+      transition: all 0.2s;
+      letter-spacing: -0.01em;
+    }
+    .fetch-btn:hover {
+      background: #232328;
+      border-color: #3f3f46;
+    }
+    .fetch-btn:active {
+      transform: scale(0.98);
+    }
+    .fetch-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    /* Cards Output Container */
+    .cards-container {
+      width: 100%;
+      margin-top: 24px;
+    }
+
+    .card {
+      display: flex;
+      gap: 16px;
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      background: var(--card-bg);
+      padding: 14px;
+      margin-bottom: 12px;
+      animation: fadeInSlide 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes fadeInSlide {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .card-thumb {
+      width: 120px;
+      min-width: 120px;
+      height: 76px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #1c1c20;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .card-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .card-thumb .no-thumb {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--fg-subtle);
+    }
+
+    /* Shimmer loading */
+    .card-thumb.loading {
+      background: linear-gradient(90deg, #18181c 25%, #222228 50%, #18181c 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+    }
+    .skeleton-line {
+      height: 12px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, #18181c 25%, #222228 50%, #18181c 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+      margin-bottom: 8px;
+    }
+    .skeleton-line.short { width: 45%; height: 10px; }
+    .skeleton-line.medium { width: 80%; }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .card-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .card-title {
+      font-size: 0.88rem;
+      font-weight: 500;
+      color: var(--fg);
+      margin-bottom: 4px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .card-meta {
+      font-size: 0.72rem;
+      color: var(--fg-subtle);
+      margin-bottom: 10px;
+    }
+
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .card-btn {
+      padding: 6px 14px;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      background: #1c1c20;
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .card-btn:hover {
+      background: #27272e;
+      border-color: #3f3f46;
+    }
+    .card-btn.done {
+      background: rgba(34, 197, 94, 0.15);
+      border-color: rgba(34, 197, 94, 0.4);
+      color: var(--success);
+    }
+    .card-btn.error {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: var(--error);
+    }
+
+    .card-status {
+      font-size: 0.72rem;
+      color: var(--fg-subtle);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .card-status.downloading { color: #cbd5e1; }
+    .card-status.done { color: var(--success); }
+    .card-status.error { color: var(--error); }
+
+    .q-chip {
+      padding: 4px 10px;
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--fg-muted);
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .q-chip:hover {
+      color: var(--fg);
+      border-color: #3f3f46;
+    }
+    .q-chip.active {
+      background: #2a2a30;
+      color: var(--fg);
+      border-color: #52525b;
+    }
+
+    /* Error card */
+    .card.card-error {
+      border-color: rgba(239, 68, 68, 0.25);
+      background: rgba(239, 68, 68, 0.04);
+    }
+    .card-error-icon {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--error);
+    }
+    .card-error-msg {
+      font-size: 0.75rem;
+      color: var(--error);
+      margin-top: 2px;
+    }
+    .card-error-url {
+      font-size: 0.68rem;
+      color: var(--fg-subtle);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+
+    /* Download all bar */
+    .dl-all-bar {
+      margin-top: 14px;
+      display: flex;
+    }
+    .dl-all-btn {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      background: #18181c;
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .dl-all-btn:hover {
+      background: #222228;
+      border-color: #3f3f46;
+    }
+
+    /* Spinner */
+    .spin {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Footer */
+    .footer {
+      padding: 24px 20px 32px;
+      text-align: center;
+      font-size: 0.74rem;
+      line-height: 1.7;
+      color: #8a8a93; /* --fg-dim failed WCAG AA on this background */
+      font-family: var(--font-mono);
+      font-weight: 500;
+    }
+    .footer-brand {
+      color: var(--fg-muted);
+    }
+    .footer-version {
+      color: #8a8a93;
+    }
+    .footer a {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+      transition: color 0.2s;
+    }
+    .footer a:hover {
+      color: var(--fg-muted);
+    }
+
+    .close-btn {
+      background: transparent;
+      border: none;
+      color: var(--fg-muted);
+      cursor: pointer;
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .close-btn:hover {
+      color: var(--fg);
+    }
+    /* Keyboard focus: the page had none; matches the light "selected" pill */
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--fg);
+      outline-offset: 2px;
+    }
+
+    /* Settings dialog. Same surface as the cards, raised above the page. */
+    dialog.settings {
+      padding: 0;
+      margin: auto;
+      width: min(860px, calc(100vw - 32px));
+      height: min(640px, calc(100dvh - 32px));
+      max-width: none;
+      max-height: none;
+      background: #141416;
+      color: var(--fg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      box-shadow: 0 30px 70px rgba(0, 0, 0, 0.9);
+      overflow: hidden;
+      color-scheme: dark;
+      font-family: var(--font-mono);
+    }
+    dialog.settings::backdrop {
+      background: rgba(0, 0, 0, 0.65);
+    }
+    dialog.settings[open] {
+      animation: settingsIn 0.18s ease both;
+    }
+    @keyframes settingsIn {
+      from { opacity: 0; transform: scale(0.97); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      dialog.settings[open] { animation: none; }
+    }
+
+    .settings-shell {
+      position: relative;
+      display: grid;
+      grid-template-columns: 210px 1fr;
+      height: 100%;
+    }
+    .settings-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 22px 12px;
+      background: #111114;
+      border-right: 1px solid var(--card-border);
+    }
+    .settings-heading {
+      padding: 0 10px 16px;
+    }
+    .settings-heading h2 {
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .settings-version {
+      display: block;
+      margin-bottom: 2px;
+      font-size: 0.74rem;
+      color: #8a8a93;
+    }
+    .settings-tab {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 44px;
+      padding: 0 8px;
+      border: none;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--fg-muted);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.15s, color 0.15s;
+    }
+    .settings-tab:hover {
+      color: var(--fg);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .settings-tab.active {
+      background: var(--pill-active-bg);
+      color: var(--pill-active-fg);
+    }
+    .settings-tab-icon {
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      background: #1c1c20;
+      border: 1px solid var(--card-border);
+    }
+    .settings-tab.active .settings-tab-icon {
+      background: var(--bg);
+      border-color: var(--bg);
+      color: var(--fg);
+    }
+    .settings-close {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      z-index: 1;
+    }
+
+    .settings-body {
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #3f3f46 transparent;
+      padding: 26px 64px 28px 28px;
+    }
+    /* Thin scrollbar for Safari/older Chrome; others use scrollbar-width above */
+    .settings-body::-webkit-scrollbar { width: 8px; }
+    .settings-body::-webkit-scrollbar-track { background: transparent; }
+    .settings-body::-webkit-scrollbar-thumb {
+      background: #3f3f46;
+      border-radius: 4px;
+      border: 2px solid #141416;
+    }
+    .settings-body::-webkit-scrollbar-thumb:hover { background: #52525b; }
+
+    .setting {
+      border: none;
+      margin: 0 0 28px;
+      padding: 0;
+      min-width: 0;
+    }
+    .setting legend {
+      font-size: 0.92rem;
+      font-weight: 600;
+      padding: 0;
+      margin-bottom: 10px;
+    }
+    .setting-hint {
+      margin: 10px 0 0;
+      padding: 0 4px;
+      font-size: 0.74rem;
+      line-height: 1.65;
+      color: var(--fg-muted);
+      white-space: pre-line;
+    }
+    .toggle-row + .setting-hint { margin-bottom: 14px; }
+
+    /* Segmented choice: same track and light pill as the format switcher */
+    .seg {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      padding: 3px;
+      background: #111114;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+    }
+    .seg label {
+      flex: 1 1 0;
+      min-width: 70px;
+    }
+    .seg input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+    }
+    .seg span {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 38px;
+      padding: 0 10px;
+      border-radius: 7px;
+      font-size: 0.8rem;
+      color: var(--fg-muted);
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 0.15s, color 0.15s;
+    }
+    .seg label:hover span {
+      color: var(--fg);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .seg input:checked + span {
+      background: var(--pill-active-bg);
+      color: var(--pill-active-fg);
+    }
+    .seg input:focus-visible + span {
+      outline: 2px solid var(--fg);
+      outline-offset: 2px;
+    }
+    .setting:disabled .seg { opacity: 0.4; }
+    .setting:disabled span { cursor: not-allowed; }
+    .setting:disabled .seg label:hover span { background: transparent; color: var(--fg-muted); }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 54px;
+      padding: 8px 14px 8px 16px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+    .switch {
+      appearance: none;
+      flex-shrink: 0;
+      position: relative;
+      width: 44px;
+      height: 26px;
+      margin: 0;
+      border-radius: 13px;
+      background: #2e2e36;
+      cursor: pointer;
+      transition: background-color 0.15s;
+    }
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--fg-muted);
+      transition: transform 0.15s, background-color 0.15s;
+    }
+    .switch:checked { background: var(--pill-active-bg); }
+    .switch:checked::after {
+      transform: translateX(18px);
+      background: var(--pill-active-fg);
+    }
+    .switch:focus-visible {
+      outline: 2px solid var(--fg);
+      outline-offset: 3px;
+    }
+
+    .settings-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-top: 18px;
+      border-top: 1px solid var(--card-border);
+    }
+    .settings-foot .setting-hint { margin: 0; padding: 0; }
+    .settings-foot .card-btn { min-height: 38px; }
+
+    @media (max-width: 600px) {
+      dialog.settings {
+        width: 100vw;
+        height: 100dvh;
+        border: none;
+        border-radius: 0;
+      }
+      .settings-shell {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+        min-width: 0;
+      }
+      .settings-nav {
+        flex-direction: row;
+        flex-wrap: wrap;
+        padding: 14px 12px 10px;
+        border-right: none;
+        border-bottom: 1px solid var(--card-border);
+      }
+      .settings-heading { width: 100%; padding: 8px 8px 10px; }
+      .settings-tab { flex: 1; justify-content: center; }
+      .settings-tab-icon { display: none; }
+      .settings-body { padding: 20px 16px 28px; }
+      .seg span { min-height: 44px; }
+      .settings-foot .card-btn { min-height: 44px; }
+    }
+
+    /* Mobile adjustments */
+    @media (max-width: 600px) {
+      .top-bar { padding: 18px 20px; }
+      .top-actions-right { right: 20px; }
+      .main-wrapper { padding: 20px 16px 60px; }
+      .card { flex-direction: column; }
+      .card-thumb { width: 100%; min-width: unset; height: 140px; }
+      .controls-row { flex-wrap: wrap; }
+      .mode-group { width: 100%; justify-content: space-around; }
+      .mode-btn { flex: 1; justify-content: center; }
+      .fetch-btn { width: 100%; justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="top-bar">
+    <button class="dropdown-trigger" id="servicesToggleBtn" onclick="toggleServicesPopup()" aria-label="Toggle supported services">
+      <span class="trigger-circle" id="triggerCircle">
+        <!-- Carbon: add -->
+        <svg id="iconPlus" width="15" height="15" viewBox="0 0 32 32" fill="currentColor">
+          <path d="M17 15V8h-2v7H8v2h7v7h2v-7h7v-2z"/>
+        </svg>
+        <!-- Carbon: close -->
+        <svg id="iconClose" style="display: none;" width="15" height="15" viewBox="0 0 32 32" fill="currentColor">
+          <path d="M24 9.4L22.6 8 16 14.6 9.4 8 8 9.4l6.6 6.6L8 22.6 9.4 24l6.6-6.6 6.6 6.6 1.4-1.4-6.6-6.6L24 9.4z"/>
+        </svg>
+      </span>
+      <span>supported services</span>
+    </button>
+
+    <div class="top-actions-right">
+      <button type="button" class="circle-btn" id="settingsBtn" onclick="openSettings()" aria-haspopup="dialog" aria-label="Settings" title="Settings">
+        <!-- Carbon: settings -->
+        <svg width="17" height="17" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+          <path d="M27 16.76c0-.25 0-.5 0-.76s0-.51 0-.77l1.92-1.68A2 2 0 0029.3 11l-2.36-4a2 2 0 00-1.73-1 2 2 0 00-.64.1l-2.43.82a11.35 11.35 0 00-1.31-.75l-.51-2.52a2 2 0 00-2-1.61h-4.68a2 2 0 00-2 1.61l-.51 2.52a11.48 11.48 0 00-1.32.75l-2.38-.86A2 2 0 006.79 6a2 2 0 00-1.73 1L2.7 11a2 2 0 00.41 2.51L5 15.24c0 .25 0 .5 0 .76s0 .51 0 .77l-1.92 1.68A2 2 0 002.7 21l2.36 4a2 2 0 001.73 1 2 2 0 00.64-.1l2.43-.82a11.35 11.35 0 001.31.75l.51 2.52a2 2 0 002 1.61h4.72a2 2 0 002-1.61l.51-2.52a11.48 11.48 0 001.32-.75l2.42.82a2 2 0 00.64.1 2 2 0 001.73-1l2.28-4a2 2 0 00-.41-2.51zM25.21 24l-3.43-1.16a8.86 8.86 0 01-2.71 1.57L18.36 28h-4.72l-.71-3.55a9.36 9.36 0 01-2.7-1.57L6.79 24l-2.36-4 2.72-2.4a8.9 8.9 0 010-3.13L4.43 12l2.36-4 3.43 1.16a8.86 8.86 0 012.71-1.57L13.64 4h4.72l.71 3.55a9.36 9.36 0 012.7 1.57L25.21 8l2.36 4-2.72 2.4a8.9 8.9 0 010 3.13L27.57 20z"/>
+          <path d="M16 22a6 6 0 116-6 5.94 5.94 0 01-6 6zm0-10a3.91 3.91 0 00-4 4 3.91 3.91 0 004 4 3.91 3.91 0 004-4 3.91 3.91 0 00-4-4z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Outside click catcher for pop-up -->
+  <div class="popup-outside-catcher" id="popupCatcher" onclick="closeServicesPopup()"></div>
+
+  <!-- Supported Services Pop-up -->
+  <div class="services-popup" id="servicesPopup" role="region" aria-label="Supported Services List">
+    <div class="services-grid">
+      <a class="service-tag" href="https://www.youtube.com" target="_blank" rel="noopener noreferrer">youtube</a>
+      <a class="service-tag" href="https://www.tiktok.com" target="_blank" rel="noopener noreferrer">tiktok</a>
+      <a class="service-tag" href="https://www.douyin.com" target="_blank" rel="noopener noreferrer">douyin</a>
+      <a class="service-tag" href="https://www.xiaohongshu.com" target="_blank" rel="noopener noreferrer">xiaohongshu</a>
+      <a class="service-tag" href="https://www.afreecatv.com" target="_blank" rel="noopener noreferrer">afreecatv</a>
+      <a class="service-tag" href="https://music.amazon.com" target="_blank" rel="noopener noreferrer">amazon music</a>
+      <a class="service-tag" href="https://music.apple.com" target="_blank" rel="noopener noreferrer">apple music</a>
+      <a class="service-tag" href="https://www.artstation.com" target="_blank" rel="noopener noreferrer">artstation</a>
+      <a class="service-tag" href="https://audiomack.com" target="_blank" rel="noopener noreferrer">audiomack</a>
+      <a class="service-tag" href="https://bandcamp.com" target="_blank" rel="noopener noreferrer">bandcamp</a>
+      <a class="service-tag" href="https://www.bilibili.com" target="_blank" rel="noopener noreferrer">bilibili</a>
+      <a class="service-tag" href="https://bsky.app" target="_blank" rel="noopener noreferrer">bluesky</a>
+      <a class="service-tag" href="https://chzzk.naver.com" target="_blank" rel="noopener noreferrer">chzzk</a>
+      <a class="service-tag" href="https://www.dailymotion.com" target="_blank" rel="noopener noreferrer">dailymotion</a>
+      <a class="service-tag" href="https://www.deezer.com" target="_blank" rel="noopener noreferrer">deezer</a>
+      <a class="service-tag" href="https://www.deviantart.com" target="_blank" rel="noopener noreferrer">deviantart</a>
+      <a class="service-tag" href="https://discord.com" target="_blank" rel="noopener noreferrer">discord</a>
+      <a class="service-tag" href="https://www.facebook.com" target="_blank" rel="noopener noreferrer">facebook</a>
+      <a class="service-tag" href="https://www.flickr.com" target="_blank" rel="noopener noreferrer">flickr</a>
+      <a class="service-tag" href="https://imgur.com" target="_blank" rel="noopener noreferrer">imgur</a>
+      <a class="service-tag" href="https://www.instagram.com" target="_blank" rel="noopener noreferrer">instagram</a>
+      <a class="service-tag" href="https://kick.com" target="_blank" rel="noopener noreferrer">kick</a>
+      <a class="service-tag" href="https://www.kuaishou.com" target="_blank" rel="noopener noreferrer">kuaishou</a>
+      <a class="service-tag" href="https://line.me" target="_blank" rel="noopener noreferrer">line</a>
+      <a class="service-tag" href="https://www.linkedin.com" target="_blank" rel="noopener noreferrer">linkedin</a>
+      <a class="service-tag" href="https://www.loom.com" target="_blank" rel="noopener noreferrer">loom</a>
+      <a class="service-tag" href="https://joinmastodon.org" target="_blank" rel="noopener noreferrer">mastodon</a>
+      <a class="service-tag" href="https://www.mixcloud.com" target="_blank" rel="noopener noreferrer">mixcloud</a>
+      <a class="service-tag" href="https://www.newgrounds.com" target="_blank" rel="noopener noreferrer">newgrounds</a>
+      <a class="service-tag" href="https://www.nicovideo.jp" target="_blank" rel="noopener noreferrer">niconico</a>
+      <a class="service-tag" href="https://odysee.com" target="_blank" rel="noopener noreferrer">odysee</a>
+      <a class="service-tag" href="https://ok.ru" target="_blank" rel="noopener noreferrer">ok</a>
+      <a class="service-tag" href="https://www.patreon.com" target="_blank" rel="noopener noreferrer">patreon</a>
+      <a class="service-tag" href="https://www.pinterest.com" target="_blank" rel="noopener noreferrer">pinterest</a>
+      <a class="service-tag" href="https://www.pixiv.net" target="_blank" rel="noopener noreferrer">pixiv</a>
+      <a class="service-tag" href="https://www.reddit.com" target="_blank" rel="noopener noreferrer">reddit</a>
+      <a class="service-tag" href="https://rumble.com" target="_blank" rel="noopener noreferrer">rumble</a>
+      <a class="service-tag" href="https://rutube.ru" target="_blank" rel="noopener noreferrer">rutube</a>
+      <a class="service-tag" href="https://www.snapchat.com" target="_blank" rel="noopener noreferrer">snapchat</a>
+      <a class="service-tag" href="https://soundcloud.com" target="_blank" rel="noopener noreferrer">soundcloud</a>
+      <a class="service-tag" href="https://open.spotify.com" target="_blank" rel="noopener noreferrer">spotify</a>
+      <a class="service-tag" href="https://streamable.com" target="_blank" rel="noopener noreferrer">streamable</a>
+      <a class="service-tag" href="https://telegram.org" target="_blank" rel="noopener noreferrer">telegram</a>
+      <a class="service-tag" href="https://www.threads.net" target="_blank" rel="noopener noreferrer">threads</a>
+      <a class="service-tag" href="https://tidal.com" target="_blank" rel="noopener noreferrer">tidal</a>
+      <a class="service-tag" href="https://www.tumblr.com" target="_blank" rel="noopener noreferrer">tumblr</a>
+      <a class="service-tag" href="https://www.twitch.tv" target="_blank" rel="noopener noreferrer">twitch</a>
+      <a class="service-tag" href="https://x.com" target="_blank" rel="noopener noreferrer">twitter</a>
+      <a class="service-tag" href="https://vimeo.com" target="_blank" rel="noopener noreferrer">vimeo</a>
+      <a class="service-tag" href="https://vk.com" target="_blank" rel="noopener noreferrer">vk</a>
+      <a class="service-tag" href="https://weibo.com" target="_blank" rel="noopener noreferrer">weibo</a>
+      <a class="service-tag" href="https://www.zhihu.com" target="_blank" rel="noopener noreferrer">zhihu</a>
+    </div>
+    <p class="services-note">
+      these are the most popular platforms we support. <a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md" target="_blank" rel="noopener noreferrer">see full list of 1800+ supported sites →</a>
+    </p>
+    <p class="services-disclaimer">
+      support for a service does not imply affiliation, endorsement, or any form of support other than technical compatibility.
+    </p>
+  </div>
+
+  <!-- Main Area -->
+  <main class="main-wrapper">
+    <!-- Mascot Logo -->
+    <div class="mascot" id="mascotContainer">
+      <svg class="corgi-svg" id="corgiSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 132" width="148" height="108" fill="none">
+  <!-- Left Ear (wide rounded corgi ear) -->
+  <g class="corgi-ear-left">
+    <path d="M40 64 C20 44, 16 14, 30 9 C44 4, 65 26, 72 48 Z" fill="#2e2e34" stroke="#e4e4e7" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M43 57 C29 41, 26 21, 34 18 C42 15, 57 30, 64 46 Z" fill="#f4f4f5"/>
+    <path d="M47 54 C36 42, 34 26, 40 24 C46 22, 55 33, 60 45 Z" fill="#52525b"/>
+    <path d="M42 43 L52 44 M40 50 L50 51" stroke="#e4e4e7" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Right Ear (wide rounded corgi ear) -->
+  <g class="corgi-ear-right">
+    <path d="M108 48 C115 26, 136 4, 150 9 C164 14, 160 44, 140 64 Z" fill="#2e2e34" stroke="#e4e4e7" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M116 46 C123 30, 138 15, 146 18 C154 21, 151 41, 137 57 Z" fill="#f4f4f5"/>
+    <path d="M120 45 C125 33, 134 22, 140 24 C146 26, 144 42, 133 54 Z" fill="#52525b"/>
+    <path d="M138 43 L128 44 M140 50 L130 51" stroke="#e4e4e7" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Head Base (sleek monochrome slate coat with chubby fluffy cheeks) -->
+  <path d="M62 46 C76 41, 104 41, 118 46 C134 52, 144 65, 142 78 C147 81, 144 88, 136 89 C141 94, 136 101, 128 102 C132 108, 123 114, 112 114 L68 114 C57 114, 48 108, 52 102 C44 101, 39 94, 44 89 C36 88, 33 81, 38 78 C36 65, 46 52, 62 46 Z" fill="#2e2e34" stroke="#e4e4e7" stroke-width="3.2" stroke-linejoin="round"/>
+
+  <!-- Classic Corgi White Face Mask (forehead blaze + wide cheeks/muzzle) -->
+  <path d="M83 43 C81 55, 81 65, 76 73 C68 80, 52 80, 44 87 C41 92, 44 100, 54 103 C52 108, 58 113, 69 113 L111 113 C122 113, 128 108, 126 103 C136 100, 139 92, 136 87 C128 80, 112 80, 104 73 C99 65, 99 55, 97 43 Z" fill="#f4f4f5"/>
+
+  <!-- Signature Corgi Eyebrow Dots -->
+  <ellipse cx="72" cy="63" rx="6" ry="4.2" fill="#f4f4f5"/>
+  <ellipse cx="108" cy="63" rx="6" ry="4.2" fill="#f4f4f5"/>
+
+  <!-- Big Glossy Puppy Eyes (blink + cursor tracking) -->
+  <g class="corgi-eyes">
+    <g id="corgiEyeLeft" class="corgi-eye-track">
+      <circle cx="71" cy="76" r="6.8" fill="#121214"/>
+      <circle id="corgiShineLeft" cx="69" cy="74" r="2.3" fill="#ffffff"/>
+    </g>
+    <g id="corgiEyeRight" class="corgi-eye-track">
+      <circle cx="109" cy="76" r="6.8" fill="#121214"/>
+      <circle id="corgiShineRight" cx="107" cy="74" r="2.3" fill="#ffffff"/>
+    </g>
+  </g>
+
+  <!-- Cute Boopable Nose -->
+  <ellipse cx="90" cy="87" rx="8.5" ry="5.8" fill="#121214"/>
+  <ellipse cx="88" cy="85.2" rx="3" ry="1.4" fill="#52525b"/>
+
+  <!-- Happy Open Doggy Smile -->
+  <path d="M72 93 C78 103, 102 103, 108 93" stroke="#121214" stroke-width="3" stroke-linecap="round"/>
+  <path d="M70 94 L74 91 M110 94 L106 91" stroke="#121214" stroke-width="2.6" stroke-linecap="round"/>
+
+  <!-- Cute Monochrome Tongue Hanging Over the Edge -->
+  <g class="corgi-tongue">
+    <path d="M81 98 L81 111 C81 118, 99 118, 99 111 L99 98 Z" fill="#a1a1aa" stroke="#121214" stroke-width="2.8" stroke-linejoin="round"/>
+    <line x1="90" y1="99" x2="90" y2="108" stroke="#121214" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Left Paw Resting on the Bar -->
+  <g class="corgi-paw-left">
+    <path d="M40 116 C36 105, 44 98, 56 98 C66 98, 70 106, 66 116 C64 121, 42 121, 40 116 Z" fill="#f4f4f5" stroke="#121214" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M48 117 L48 110 M57 117 L57 110" stroke="#121214" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Right Paw Resting on the Bar -->
+  <g class="corgi-paw-right">
+    <path d="M114 116 C110 106, 114 98, 124 98 C136 98, 144 105, 140 116 C138 121, 116 121, 114 116 Z" fill="#f4f4f5" stroke="#121214" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M123 117 L123 110 M132 117 L132 110" stroke="#121214" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+</svg>
+    </div>
+
+    <!-- Input Bar -->
+    <div class="input-container">
+      <div class="input-box">
+        <span class="input-icon">
+          <!-- Carbon: link -->
+          <svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor">
+            <path d="M29.25 6.76a6 6 0 00-8.5 0l-1.42 1.42 1.42 1.41 1.41-1.41a4 4 0 115.66 5.66l-4.24 4.24a4 4 0 01-5.66 0l-.71-.7-1.41 1.41.7.71a6 6 0 008.49 0l4.24-4.24a6 6 0 00.02-8.5z"/>
+            <path d="M12.74 22.46a4 4 0 01-5.66-5.66l4.24-4.24a4 4 0 015.66 0l.71.71 1.41-1.42-.71-.7a6 6 0 00-8.48 0l-4.25 4.24a6 6 0 008.49 8.49l1.41-1.42-1.41-1.41z"/>
+          </svg>
+        </span>
+        <input type="text" id="urls" placeholder="paste the link here" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+
+    <!-- Controls Row -->
+    <div class="controls-row">
+      <div class="mode-group" role="radiogroup" aria-label="Format Mode">
+        <button type="button" class="mode-btn active" data-format="auto" onclick="setMode(this)">
+          <span class="btn-icon">
+            <!-- Carbon: flash -->
+            <svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor">
+              <path d="M11.61 29.92a1 1 0 01-.6-.2A1 1 0 0110.67 29l2.43-10H7a1 1 0 01-.88-.53 1 1 0 010-1l9-15A1 1 0 0116 2h6a1 1 0 01.85.47 1 1 0 010 1L18.67 11H25a1 1 0 01.84.46 1 1 0 010 1l-13.39 17a1 1 0 01-.84.46zM8.77 17h5.61a1 1 0 011 .78 1 1 0 010 .46l-1.57 6.46L23 13h-6a1 1 0 01-.87-.5 1 1 0 010-1l4.15-7.5h-3.68z"/>
+            </svg>
+          </span>
+          <span>auto</span>
+        </button>
+        <button type="button" class="mode-btn" data-format="video" onclick="setMode(this)">
+          <span class="btn-icon">
+            <!-- Carbon: video -->
+            <svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor">
+              <path d="M21 26H4a2 2 0 01-2-2V8a2 2 0 012-2h17a2 2 0 012 2v4.06l5.42-3.87A1 1 0 0130 9v14a1 1 0 01-1.58.81L23 19.94V24a2 2 0 01-2 2zM4 8v16h17v-6a1 1 0 011.58-.81L28 21.06V10.94l-5.42 3.87A1 1 0 0121 14V8z"/>
+            </svg>
+          </span>
+          <span>video</span>
+        </button>
+        <button type="button" class="mode-btn" data-format="audio" onclick="setMode(this)">
+          <span class="btn-icon">
+            <!-- Carbon: music -->
+            <svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor">
+              <path d="M25 4H12a2 2 0 00-2 2v14.55a4.5 4.5 0 102 3.74V11h13v7.55a4.5 4.5 0 102 3.74V6a2 2 0 00-2-2zM7.5 27a2.5 2.5 0 112.5-2.5A2.5 2.5 0 017.5 27zM12 9V6h13v3zm10.5 16a2.5 2.5 0 112.5-2.5A2.5 2.5 0 0122.5 25z"/>
+            </svg>
+          </span>
+          <span>audio</span>
+        </button>
+      </div>
+
+      <button type="button" class="fetch-btn" id="fetchBtn" onclick="go()">
+        <!-- Carbon: arrow-right -->
+        <svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor">
+          <path d="M18 6l-1.43 1.393L24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10L18 6z"/>
+        </svg>
+        <span>fetch</span>
+      </button>
+    </div>
+
+    <!-- Cards Output -->
+    <div id="cards" class="cards-container"></div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <p class="footer-brand">lupo downloader <span class="footer-version">v{{ version }}</span> · made with &lt;3 by Nam Nguyen</p>
+    <p>mit license · © 2026 Lupo. All rights reserved.</p>
+  </footer>
+
+  <!-- Settings: saved in this browser, sent with each download -->
+  <dialog class="settings" id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="settings-shell">
+      <nav class="settings-nav" aria-label="Settings sections">
+        <div class="settings-heading">
+          <span class="settings-version">v{{ version }}</span>
+          <h2 id="settingsTitle">settings</h2>
+        </div>
+        <button type="button" class="settings-tab active" data-tab="video" aria-current="true" onclick="showSettingsTab('video')">
+          <span class="settings-tab-icon">
+            <!-- Carbon: video -->
+            <svg width="15" height="15" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <path d="M21 26H4a2 2 0 01-2-2V8a2 2 0 012-2h17a2 2 0 012 2v4.06l5.42-3.87A1 1 0 0130 9v14a1 1 0 01-1.58.81L23 19.94V24a2 2 0 01-2 2zM4 8v16h17v-6a1 1 0 011.58-.81L28 21.06V10.94l-5.42 3.87A1 1 0 0121 14V8z"/>
+            </svg>
+          </span>
+          video
+        </button>
+        <button type="button" class="settings-tab" data-tab="audio" aria-current="false" onclick="showSettingsTab('audio')">
+          <span class="settings-tab-icon">
+            <!-- Carbon: music -->
+            <svg width="15" height="15" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <path d="M25 4H12a2 2 0 00-2 2v14.55a4.5 4.5 0 102 3.74V11h13v7.55a4.5 4.5 0 102 3.74V6a2 2 0 00-2-2zM7.5 27a2.5 2.5 0 112.5-2.5A2.5 2.5 0 017.5 27zM12 9V6h13v3zm10.5 16a2.5 2.5 0 112.5-2.5A2.5 2.5 0 0122.5 25z"/>
+            </svg>
+          </span>
+          audio
+        </button>
+        <button type="button" class="settings-tab" data-tab="metadata" aria-current="false" onclick="showSettingsTab('metadata')">
+          <span class="settings-tab-icon">
+            <!-- Carbon: tag -->
+            <svg width="15" height="15" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <path d="M10 14a4 4 0 114-4 4 4 0 01-4 4zm0-6a2 2 0 101.998 2.004A2.002 2.002 0 0010 8z"/>
+              <path d="M16.644 29.415L2.586 15.354A2 2 0 012 13.941V4a2 2 0 012-2h9.941a2 2 0 011.414.586l14.06 14.058a2 2 0 010 2.828l-9.943 9.943a2 2 0 01-2.829 0zM4 4v9.942L18.058 28 28 18.058 13.942 4z"/>
+            </svg>
+          </span>
+          metadata
+        </button>
+      </nav>
+
+      <button type="button" class="close-btn settings-close" onclick="closeSettings()" aria-label="Close settings">
+        <!-- Carbon: close -->
+        <svg width="18" height="18" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+          <path d="M24 9.4L22.6 8 16 14.6 9.4 8 8 9.4l6.6 6.6L8 22.6 9.4 24l6.6-6.6 6.6 6.6 1.4-1.4-6.6-6.6L24 9.4z"/>
+        </svg>
+      </button>
+
+      <form class="settings-body" id="settingsForm" onsubmit="return false">
+        <section class="settings-panel" data-panel="video">
+          <fieldset class="setting">
+            <legend>preferred quality</legend>
+            <div class="seg">
+              <label><input type="radio" name="quality" value="max"><span>best</span></label>
+              <label><input type="radio" name="quality" value="2160"><span>2160p</span></label>
+              <label><input type="radio" name="quality" value="1440"><span>1440p</span></label>
+              <label><input type="radio" name="quality" value="1080"><span>1080p</span></label>
+              <label><input type="radio" name="quality" value="720"><span>720p</span></label>
+              <label><input type="radio" name="quality" value="480"><span>480p</span></label>
+              <label><input type="radio" name="quality" value="360"><span>360p</span></label>
+            </div>
+            <p class="setting-hint">pre-selected on each video card, and you can still change it per video. if a video doesn't have this quality, the closest lower one is used.</p>
+          </fieldset>
+
+          <fieldset class="setting">
+            <legend>preferred video codec</legend>
+            <div class="seg">
+              <label><input type="radio" name="codec" value="h264"><span>h264</span></label>
+              <label><input type="radio" name="codec" value="h265"><span>h265</span></label>
+              <label><input type="radio" name="codec" value="av1"><span>av1</span></label>
+              <label><input type="radio" name="codec" value="vp9"><span>vp9</span></label>
+            </div>
+            <p class="setting-hint">h264: plays on everything. youtube only offers it up to 1080p.
+h265: smaller files, but some older players and editors can't open them.
+av1: the best quality for the file size. needs a recent player.
+vp9: quality close to av1, with bigger files.
+
+quality comes first: if you pick 4k and h264, you get 4k in another codec. if a video isn't offered in your codec, the next one is used.</p>
+          </fieldset>
+
+          <fieldset class="setting">
+            <legend>file container</legend>
+            <div class="seg">
+              <label><input type="radio" name="container" value="auto"><span>auto</span></label>
+              <label><input type="radio" name="container" value="mp4"><span>mp4</span></label>
+              <label><input type="radio" name="container" value="webm"><span>webm</span></label>
+              <label><input type="radio" name="container" value="mkv"><span>mkv</span></label>
+            </div>
+            <p class="setting-hint">auto picks mp4 for h264 and h265, and webm for av1 and vp9. ffmpeg uses this when it joins separate video and audio streams, which is how youtube delivers them. if the streams don't fit the container, mkv is used instead.</p>
+          </fieldset>
+
+          <fieldset class="setting">
+            <legend>extras</legend>
+            <label class="toggle-row">
+              <span>embed subtitles</span>
+              <input type="checkbox" class="switch" role="switch" name="embed_subs">
+            </label>
+            <p class="setting-hint">adds the subtitle tracks the uploader provided, not auto-generated captions.</p>
+            <label class="toggle-row">
+              <span>remove sponsor segments</span>
+              <input type="checkbox" class="switch" role="switch" name="sponsorblock">
+            </label>
+            <p class="setting-hint">youtube only. ffmpeg cuts out paid promotions marked in the community sponsorblock list. the video id is sent to sponsor.ajay.app to look them up.</p>
+          </fieldset>
+        </section>
+
+        <section class="settings-panel" data-panel="audio" hidden>
+          <fieldset class="setting">
+            <legend>audio format</legend>
+            <div class="seg">
+              <label><input type="radio" name="audio_format" value="mp3"><span>mp3</span></label>
+              <label><input type="radio" name="audio_format" value="m4a"><span>m4a</span></label>
+              <label><input type="radio" name="audio_format" value="opus"><span>opus</span></label>
+              <label><input type="radio" name="audio_format" value="flac"><span>flac</span></label>
+              <label><input type="radio" name="audio_format" value="wav"><span>wav</span></label>
+              <label><input type="radio" name="audio_format" value="best"><span>original</span></label>
+            </div>
+            <p class="setting-hint">mp3 and m4a play anywhere. opus is the smallest at the same quality.
+flac and wav are lossless copies of audio that was already compressed by the site, so the files get bigger but don't sound better.
+original keeps the audio exactly as the site sent it, with no re-encoding.</p>
+          </fieldset>
+
+          <fieldset class="setting" id="bitrateField">
+            <legend>audio bitrate</legend>
+            <div class="seg">
+              <label><input type="radio" name="audio_bitrate" value="320"><span>320kbps</span></label>
+              <label><input type="radio" name="audio_bitrate" value="256"><span>256kbps</span></label>
+              <label><input type="radio" name="audio_bitrate" value="192"><span>192kbps</span></label>
+              <label><input type="radio" name="audio_bitrate" value="128"><span>128kbps</span></label>
+              <label><input type="radio" name="audio_bitrate" value="96"><span>96kbps</span></label>
+            </div>
+            <p class="setting-hint">used when ffmpeg converts to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have. off for flac, wav and original.</p>
+          </fieldset>
+        </section>
+
+        <section class="settings-panel" data-panel="metadata" hidden>
+          <fieldset class="setting">
+            <legend>file metadata</legend>
+            <label class="toggle-row">
+              <span>embed title, uploader and date</span>
+              <input type="checkbox" class="switch" role="switch" name="embed_metadata">
+            </label>
+            <p class="setting-hint">writes the title, uploader, date and description into the file, so music players and media libraries can show them.</p>
+            <label class="toggle-row">
+              <span>embed thumbnail as cover art</span>
+              <input type="checkbox" class="switch" role="switch" name="embed_thumbnail">
+            </label>
+            <p class="setting-hint">skipped for webm and wav files, which can't hold cover art.</p>
+          </fieldset>
+        </section>
+
+        <div class="settings-foot">
+          <p class="setting-hint">saved in this browser and used for every download.</p>
+          <button type="button" class="card-btn" onclick="resetSettings()">reset to defaults</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <script>
+    // Corgi Cursor Eye Tracking & Boop
+    (function initCorgiTracking() {
+      const mascot = document.getElementById('mascotContainer');
+      const svg = document.getElementById('corgiSvg');
+      const eyeL = document.getElementById('corgiEyeLeft');
+      const eyeR = document.getElementById('corgiEyeRight');
+      const shineL = document.getElementById('corgiShineLeft');
+      const shineR = document.getElementById('corgiShineRight');
+      if (!mascot || !svg || !eyeL || !eyeR) return;
+
+      document.addEventListener('mousemove', (e) => {
+        const rect = svg.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height * 0.56;
+        const dx = e.clientX - cx;
+        const dy = e.clientY - cy;
+        const dist = Math.hypot(dx, dy) || 1;
+        const factor = Math.min(1, dist / 260);
+        const nx = (dx / dist) * factor;
+        const ny = (dy / dist) * factor;
+
+        const ex = (nx * 3.6).toFixed(2);
+        const ey = (ny * 2.6).toFixed(2);
+        const sx = (nx * 1.4).toFixed(2);
+        const sy = (ny * 1.2).toFixed(2);
+        const tilt = (nx * 2.2).toFixed(2);
+
+        eyeL.style.transform = `translate(${ex}px, ${ey}px)`;
+        eyeR.style.transform = `translate(${ex}px, ${ey}px)`;
+        if (shineL) shineL.style.transform = `translate(${sx}px, ${sy}px)`;
+        if (shineR) shineR.style.transform = `translate(${sx}px, ${sy}px)`;
+        svg.style.transform = `rotate(${tilt}deg)`;
+      });
+
+      document.addEventListener('mouseleave', () => {
+        eyeL.style.transform = '';
+        eyeR.style.transform = '';
+        if (shineL) shineL.style.transform = '';
+        if (shineR) shineR.style.transform = '';
+        svg.style.transform = '';
+      });
+
+      mascot.addEventListener('click', () => {
+        mascot.classList.remove('boop');
+        void mascot.offsetWidth;
+        mascot.classList.add('boop');
+        setTimeout(() => mascot.classList.remove('boop'), 460);
+      });
+    })();
+
+    let currentFormat = 'auto';
+    let cardData = [];
+
+    // Settings: kept in localStorage, sent with every download, checked again by the server
+    const SETTINGS_KEY = 'lupo-settings';
+    const DEFAULT_SETTINGS = {
+      quality: 'max', codec: 'h264', container: 'auto',
+      audio_format: 'mp3', audio_bitrate: '192',
+      embed_metadata: true, embed_thumbnail: false, embed_subs: false, sponsorblock: false,
+    };
+    const settingsDialog = document.getElementById('settingsDialog');
+    const settingsForm = document.getElementById('settingsForm');
+    let settings = loadSettings();
+
+    function loadSettings() {
+      try {
+        return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+      } catch (_) {
+        return { ...DEFAULT_SETTINGS };
+      }
+    }
+
+    function fillSettingsForm() {
+      for (const [key, value] of Object.entries(settings)) {
+        const field = settingsForm.elements[key];
+        if (!field) continue;
+        if (typeof value === 'boolean') field.checked = value;
+        else field.value = value;
+      }
+      document.getElementById('bitrateField').disabled = ['flac', 'wav', 'best'].includes(settings.audio_format);
+    }
+
+    function saveSettings() {
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        const field = settingsForm.elements[key];
+        settings[key] = typeof DEFAULT_SETTINGS[key] === 'boolean' ? field.checked : field.value;
+      }
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+      fillSettingsForm();
+    }
+
+    function resetSettings() {
+      settings = { ...DEFAULT_SETTINGS };
+      try { localStorage.removeItem(SETTINGS_KEY); } catch (_) {}
+      fillSettingsForm();
+    }
+
+    function showSettingsTab(name) {
+      document.querySelectorAll('.settings-tab').forEach(tab => {
+        const on = tab.dataset.tab === name;
+        tab.classList.toggle('active', on);
+        tab.setAttribute('aria-current', on ? 'true' : 'false');
+      });
+      document.querySelectorAll('.settings-panel').forEach(panel => {
+        panel.hidden = panel.dataset.panel !== name;
+      });
+    }
+
+    function openSettings() {
+      fillSettingsForm();
+      settingsDialog.showModal();
+    }
+
+    function closeSettings() {
+      settingsDialog.close();
+    }
+
+    settingsForm.addEventListener('change', saveSettings);
+    // A click on the dialog element itself (not its contents) is a click on the backdrop
+    settingsDialog.addEventListener('click', e => { if (e.target === settingsDialog) closeSettings(); });
+
+    // Pre-select the card's quality chip from the preferred-quality setting
+    function defaultFormatId(formats) {
+      if (!formats.length) return null;
+      if (settings.quality === 'max') return formats[0].id;
+      const fit = formats.find(f => f.height <= Number(settings.quality));
+      return (fit || formats[formats.length - 1]).id;
+    }
+
+    // Pop-up toggling
+    function toggleServicesPopup() {
+      const popup = document.getElementById('servicesPopup');
+      const catcher = document.getElementById('popupCatcher');
+      const btn = document.getElementById('servicesToggleBtn');
+      const iconPlus = document.getElementById('iconPlus');
+      const iconClose = document.getElementById('iconClose');
+
+      if (popup.classList.contains('open')) {
+        closeServicesPopup();
+      } else {
+        popup.classList.add('open');
+        catcher.classList.add('open');
+        btn.classList.add('active');
+        document.body.classList.add('popup-open');
+        iconPlus.style.display = 'none';
+        iconClose.style.display = 'block';
+      }
+    }
+
+    function closeServicesPopup() {
+      const popup = document.getElementById('servicesPopup');
+      const catcher = document.getElementById('popupCatcher');
+      const btn = document.getElementById('servicesToggleBtn');
+      const iconPlus = document.getElementById('iconPlus');
+      const iconClose = document.getElementById('iconClose');
+
+      popup.classList.remove('open');
+      catcher.classList.remove('open');
+      btn.classList.remove('active');
+      document.body.classList.remove('popup-open');
+      iconPlus.style.display = 'block';
+      iconClose.style.display = 'none';
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeServicesPopup();
+      }
+    });
+
+    // Format selection
+    function setMode(btn) {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentFormat = btn.dataset.format;
+    }
+
+    function parseUrls(text) {
+      return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
+    }
+
+    function fmtDur(s) {
+      if (!s) return '';
+      const m = Math.floor(s / 60);
+      const sec = Math.floor(s % 60);
+      return `${m}:${sec.toString().padStart(2, '0')}`;
+    }
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    function friendlyError(err) {
+      if (!err) return 'Download failed';
+      if (err.includes('Unsupported URL')) return 'This URL is not supported';
+      if (err.includes('Video unavailable')) return 'Video is unavailable or private';
+      if (err.includes('Private video')) return 'This video is private';
+      if (err.includes('HTTP Error 403')) return 'Access denied by the platform';
+      if (err.includes('HTTP Error 404')) return 'Video not found';
+      if (err.includes('copyright')) return 'Video blocked due to copyright';
+      if (err.includes('geo')) return 'Video not available in your region';
+      if (err.includes('timed out') || err.includes('Timed out')) return 'Request timed out. Try again.';
+      if (err.includes('network') || err.includes('Network')) return 'Network error. Check your connection.';
+      return err.length > 80 ? err.slice(0, 80) + '...' : err;
+    }
+
+    const inputField = document.getElementById('urls');
+    inputField.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        go();
+      }
+    });
+
+    async function go() {
+      let rawText = inputField.value.trim();
+
+      // If empty, try reading from clipboard gracefully
+      if (!rawText && navigator.clipboard && navigator.clipboard.readText) {
+        try {
+          const clipText = await navigator.clipboard.readText();
+          if (clipText && clipText.includes('http')) {
+            rawText = clipText.trim();
+            inputField.value = rawText;
+          }
+        } catch (_) {}
+      }
+
+      const urls = parseUrls(rawText);
+      if (!urls.length) {
+        inputField.focus();
+        return;
+      }
+
+      const btn = document.getElementById('fetchBtn');
+      const container = document.getElementById('cards');
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin"></span> <span>fetching</span>`;
+      container.innerHTML = '';
+      cardData = [];
+
+      // Check playlist expansion
+      for (let i = 0; i < urls.length; i++) {
+        if (urls[i].includes('list=')) {
+          try {
+            const res = await fetch('/api/playlist', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: urls[i] }),
+            });
+            const data = await res.json();
+            if (data.urls && data.urls.length) {
+              urls.splice(i, 1, ...data.urls);
+            }
+          } catch (_) {}
+        }
+      }
+
+      for (let i = 0; i < urls.length; i++) {
+        const url = urls[i];
+        const idx = cardData.length;
+        cardData.push({ url, status: 'loading' });
+        renderCard(idx);
+
+        try {
+          const res = await fetch('/api/info', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url }),
+          });
+          const data = await res.json();
+          if (data.error) {
+            cardData[idx] = { ...cardData[idx], status: 'info-error', error: data.error };
+          } else {
+            cardData[idx] = {
+              ...cardData[idx],
+              status: 'ready',
+              title: data.title || '',
+              thumbnail: data.thumbnail || '',
+              duration: data.duration,
+              uploader: data.uploader || '',
+              formats: data.formats || [],
+              selectedFormatId: defaultFormatId(data.formats || []),
+            };
+          }
+        } catch (err) {
+          cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
+        }
+        renderCard(idx);
+      }
+
+      if (cardData.filter(c => c.status === 'ready').length > 1) {
+        renderDownloadAll();
+      }
+
+      btn.disabled = false;
+      btn.innerHTML = `
+        <svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor">
+          <path d="M18 6l-1.43 1.393L24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10L18 6z"/>
+        </svg>
+        <span>fetch</span>
+      `;
+    }
+
+    function renderCard(idx) {
+      const c = cardData[idx];
+      let el = document.getElementById(`card-${idx}`);
+      if (!el) {
+        el = document.createElement('div');
+        el.id = `card-${idx}`;
+        el.className = 'card';
+        document.getElementById('cards').appendChild(el);
+      }
+
+      // Skeleton loader
+      if (c.status === 'loading') {
+        el.className = 'card';
+        el.innerHTML = `
+          <div class="card-thumb loading"></div>
+          <div class="card-body">
+            <div class="skeleton-line medium"></div>
+            <div class="skeleton-line short"></div>
+          </div>
+        `;
+        return;
+      }
+
+      // Error state
+      if (c.status === 'info-error') {
+        el.className = 'card card-error';
+        el.innerHTML = `
+          <div class="card-thumb">
+            <div class="card-error-icon">
+              <!-- Carbon: error -->
+              <svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor">
+                <path d="M16 2a14 14 0 1014 14A14 14 0 0016 2zm0 26a12 12 0 1112-12 12 12 0 01-12 12z"/>
+                <path d="M21.4 23L16 17.6 10.6 23 9 21.4l5.4-5.4L9 10.6 10.6 9l5.4 5.4L21.4 9l1.6 1.6-5.4 5.4 5.4 5.4-1.6 1.6z"/>
+              </svg>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="card-title" style="color:var(--error)">Could not fetch video</div>
+            <div class="card-error-msg">${esc(friendlyError(c.error || ''))}</div>
+            <div class="card-error-url">${esc(c.url)}</div>
+          </div>
+        `;
+        return;
+      }
+
+      // Ready, downloading, done, or failed states
+      el.className = 'card';
+      const isAudio = currentFormat === 'audio';
+
+      let thumbHtml;
+      if (isAudio) {
+        thumbHtml = `<div class="no-thumb" style="color:#a78bfa">
+          <!-- Carbon: music -->
+          <svg width="26" height="26" viewBox="0 0 32 32" fill="currentColor">
+            <path d="M25 4H12a2 2 0 00-2 2v14.55a4.5 4.5 0 102 3.74V11h13v7.55a4.5 4.5 0 102 3.74V6a2 2 0 00-2-2zM7.5 27a2.5 2.5 0 112.5-2.5A2.5 2.5 0 017.5 27zM12 9V6h13v3zm10.5 16a2.5 2.5 0 112.5-2.5A2.5 2.5 0 0122.5 25z"/>
+          </svg>
+        </div>`;
+      } else if (c.thumbnail) {
+        thumbHtml = `<img src="${c.thumbnail}" alt="" loading="lazy">`;
+      } else {
+        thumbHtml = `<div class="no-thumb">
+          <!-- Carbon: image -->
+          <svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor">
+            <path d="M19 14a3 3 0 10-3-3 3 3 0 003 3zm0-4a1 1 0 11-1 1 1 1 0 011-1z"/>
+            <path d="M26 4H6a2 2 0 00-2 2v20a2 2 0 002 2h20a2 2 0 002-2V6a2 2 0 00-2-2zm0 22H6v-6l5-5 5.59 5.59a2 2 0 002.82 0L21 19l5 5zm0-4.83l-3.59-3.59a2 2 0 00-2.82 0L18 19.17l-5.59-5.59a2 2 0 00-2.82 0L6 17.17V6h20z"/>
+          </svg>
+        </div>`;
+      }
+
+      let qualityChips = '';
+      if (!isAudio && c.formats && c.formats.length > 1) {
+        qualityChips = c.formats.map(f =>
+          `<button type="button" class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}" onclick="pickFormat(${idx}, '${f.id}')">${f.label}</button>`
+        ).join('');
+      }
+
+      let actionHtml = '';
+      if (c.status === 'ready') {
+        actionHtml = `<button type="button" class="card-btn" onclick="dlCard(${idx})">Download</button>${qualityChips}`;
+      } else if (c.status === 'downloading') {
+        actionHtml = `<span class="card-status downloading"><span class="spin"></span> downloading...</span>`;
+      } else if (c.status === 'done') {
+        actionHtml = `<button type="button" class="card-btn done" onclick="saveCard(${idx})">Save</button>
+          <span class="card-status done">${esc(c.filename || 'Ready')}</span>`;
+      } else if (c.status === 'error') {
+        actionHtml = `<button type="button" class="card-btn error" onclick="dlCard(${idx})">Retry</button>
+          <span class="card-status error">${esc(friendlyError(c.error))}</span>`;
+      }
+
+      el.innerHTML = `
+        <div class="card-thumb">${thumbHtml}</div>
+        <div class="card-body">
+          <div class="card-title" title="${esc(c.title || 'Untitled')}">${esc(c.title || 'Untitled')}</div>
+          <div class="card-meta">${esc(c.uploader)}${c.duration ? ' · ' + fmtDur(c.duration) : ''}</div>
+          <div class="card-actions">${actionHtml}</div>
+        </div>
+      `;
+    }
+
+    function renderDownloadAll() {
+      const existing = document.getElementById('dl-all-bar');
+      if (existing) existing.remove();
+
+      const bar = document.createElement('div');
+      bar.id = 'dl-all-bar';
+      bar.className = 'dl-all-bar';
+      bar.innerHTML = `<button type="button" class="dl-all-btn" onclick="dlAll()">Download All</button>`;
+      document.getElementById('cards').appendChild(bar);
+    }
+
+    function pickFormat(idx, formatId) {
+      cardData[idx].selectedFormatId = formatId;
+      renderCard(idx);
+    }
+
+    async function dlCard(idx) {
+      const c = cardData[idx];
+      c.status = 'downloading';
+      c.error = null;
+      renderCard(idx);
+
+      const targetFormat = currentFormat === 'audio' ? 'audio' : 'video';
+      const chosen = (c.formats || []).find(f => f.id === c.selectedFormatId);
+      const height = chosen ? chosen.height : (settings.quality === 'max' ? null : Number(settings.quality));
+
+      try {
+        const res = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: c.url,
+            format: targetFormat,
+            height,
+            options: settings,
+            title: c.title || '',
+          }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          c.status = 'error';
+          c.error = data.error;
+          renderCard(idx);
+          return;
+        }
+        c.jobId = data.job_id;
+        pollCard(idx);
+      } catch (err) {
+        c.status = 'error';
+        c.error = err.message;
+        renderCard(idx);
+      }
+    }
+
+    function pollCard(idx) {
+      const c = cardData[idx];
+      const iv = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/status/${c.jobId}`);
+          const data = await res.json();
+          if (data.status === 'done') {
+            clearInterval(iv);
+            c.status = 'done';
+            c.filename = data.filename;
+            renderCard(idx);
+            saveCard(idx);
+          } else if (data.status === 'error') {
+            clearInterval(iv);
+            c.status = 'error';
+            c.error = data.error;
+            renderCard(idx);
+          }
+        } catch {
+          clearInterval(iv);
+          c.status = 'error';
+          c.error = 'Lost connection to server';
+          renderCard(idx);
+        }
+      }, 1000);
+    }
+
+    function saveCard(idx) {
+      const c = cardData[idx];
+      if (!c.jobId) return;
+      const a = document.createElement('a');
+      a.href = `/api/file/${c.jobId}`;
+      a.download = c.filename || '';
+      a.click();
+    }
+
+    async function dlAll() {
+      const btn = document.querySelector('.dl-all-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
+
+      for (let i = 0; i < cardData.length; i++) {
+        if (cardData[i].status === 'ready') {
+          await dlCard(i);
+        }
+      }
+
+      if (btn) { btn.disabled = false; btn.textContent = 'Download All'; }
+    }
+  </script>
+</body>
+</html>
