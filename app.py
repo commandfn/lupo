@@ -4,9 +4,14 @@ import time
 import uuid
 import glob
 import json
+import socket
+import hashlib
+import ipaddress
 import subprocess
 import threading
-from flask import Flask, Response, request, jsonify, send_file, render_template
+from datetime import timedelta
+from urllib.parse import urlparse
+from flask import Flask, request, jsonify, send_file, render_template, session, redirect
 
 app = Flask(__name__)
 DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
@@ -16,18 +21,91 @@ VERSION = "1.0.0"
 PASSWORD = os.environ.get("LUPO_PASSWORD", "")
 MAX_AGE = int(os.environ.get("LUPO_MAX_AGE_MINUTES", 60)) * 60
 
+# The session key comes from the password, so logins survive restarts
+# without another secret to configure, and changing the password logs everyone out.
+app.secret_key = hashlib.sha256(("lupo-session:" + PASSWORD).encode()).digest()
+app.config.update(
+    SESSION_COOKIE_SAMESITE="Lax",
+    # Render sets RENDER=true; its URLs are HTTPS-only, so the cookie can require HTTPS there
+    SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
+
+# Each download runs yt-dlp + ffmpeg; extra requests wait their turn instead of exhausting the server
+DOWNLOAD_SLOTS = threading.BoundedSemaphore(int(os.environ.get("LUPO_MAX_DOWNLOADS", 2)))
+MAX_PLAYLIST_ITEMS = 50
+
+CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src https://fonts.gstatic.com",
+    "img-src 'self' https: data:",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+])
+
+
+@app.after_request
+def security_headers(response):
+    response.headers["Content-Security-Policy"] = CSP
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if os.environ.get("RENDER"):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+def is_public_url(url):
+    """Only http(s) links to public addresses, so nobody can point yt-dlp at this
+    server's own network (localhost, cloud metadata, private IPs)."""
+    # ponytail: checks the first hop only; redirects and DNS rebinding can still reach private hosts
+    try:
+        parts = urlparse(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return False
+        addresses = socket.getaddrinfo(parts.hostname, None)
+        return bool(addresses) and all(ipaddress.ip_address(a[4][0].split("%")[0]).is_global for a in addresses)
+    except (ValueError, OSError):
+        return False
+
+
+BAD_URL = {"error": "Only public http or https links are supported"}
+
 jobs = {}
+
+
+def password_fingerprint():
+    return hashlib.sha256(("lupo:" + PASSWORD).encode()).hexdigest()
 
 
 @app.before_request
 def require_password():
+    if not PASSWORD or request.path == "/login" or request.path.startswith("/static/"):
+        return None
+    if hmac.compare_digest(session.get("auth", ""), password_fingerprint()):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Password required"}), 401
+    return redirect("/login")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
     if not PASSWORD:
-        return None
-    auth = request.authorization
-    given = (auth.password or "") if auth else ""
-    if hmac.compare_digest(given.encode(), PASSWORD.encode()):
-        return None
-    return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="Lupo"'})
+        return redirect("/")
+    error = ""
+    if request.method == "POST":
+        if hmac.compare_digest(request.form.get("password", "").encode(), PASSWORD.encode()):
+            session.permanent = True
+            session["auth"] = password_fingerprint()
+            return redirect("/")
+        # ponytail: a 1s pause per wrong guess slows brute force; add real rate limiting if the URL gets attacked
+        time.sleep(1)
+        error = "wrong password, try again."
+    return render_template("login.html", error=error, version=VERSION), (401 if error else 200)
 
 
 def cleanup_old_files():
@@ -152,7 +230,8 @@ def run_download(job_id, url, audio, height, opts):
     cmd = build_command(url, out_template, audio, height, opts)
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        with DOWNLOAD_SLOTS:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if result.returncode != 0:
             job["status"] = "error"
             job["error"] = result.stderr.strip().split("\n")[-1]
@@ -200,10 +279,12 @@ def index():
 
 @app.route("/api/info", methods=["POST"])
 def get_info():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     url = data.get("url", "").strip()
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+    if not is_public_url(url):
+        return jsonify(BAD_URL), 400
 
     cmd = ["yt-dlp", "--no-playlist", "-j", "--", url]
     try:
@@ -246,10 +327,12 @@ def get_info():
 
 @app.route("/api/playlist", methods=["POST"])
 def get_playlist_info():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     url = data.get("url", "").strip()
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+    if not is_public_url(url):
+        return jsonify(BAD_URL), 400
 
     cmd = ["yt-dlp", "--flat-playlist", "-J", "--", url]
     try:
@@ -259,7 +342,7 @@ def get_playlist_info():
 
         info = json.loads(result.stdout)
         entries = info.get("entries", [])
-        urls = [entry.get("url") for entry in entries if entry.get("url")]
+        urls = [entry.get("url") for entry in entries if entry.get("url")][:MAX_PLAYLIST_ITEMS]
         return jsonify({"urls": urls})
     except subprocess.TimeoutExpired:
         return jsonify({"error": "Timed out fetching playlist info"}), 400
@@ -269,7 +352,7 @@ def get_playlist_info():
 
 @app.route("/api/download", methods=["POST"])
 def start_download():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     url = data.get("url", "").strip()
     audio = data.get("format") == "audio"
     height = data.get("height")
@@ -279,6 +362,8 @@ def start_download():
 
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+    if not is_public_url(url):
+        return jsonify(BAD_URL), 400
 
     job_id = uuid.uuid4().hex[:10]
     jobs[job_id] = {"status": "downloading", "url": url, "title": title}

@@ -40,7 +40,8 @@ docker build -t lupo . && docker run -p 8899:8899 lupo
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LUPO_PASSWORD` | unset (open) | If set, the browser asks for a password before showing the site. Any username works. Use HTTPS when hosting publicly. |
+| `LUPO_PASSWORD` | unset (open) | If set, visitors sign in on a login page first and stay signed in for 30 days. Changing it signs everyone out. Use HTTPS when hosting publicly. |
+| `LUPO_MAX_DOWNLOADS` | `2` | How many downloads run at once; extra ones wait their turn. |
 | `LUPO_MAX_AGE_MINUTES` | `60` | Downloaded files older than this are deleted (checked every 10 minutes). |
 | `PORT` / `HOST` | `8899` / `127.0.0.1` | Where the server listens. Docker always binds `0.0.0.0`. |
 | `LUPO_NO_UPDATE` | unset | Skip the yt-dlp update on startup. |

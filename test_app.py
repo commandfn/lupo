@@ -1,13 +1,8 @@
 """Run with: python3 test_app.py"""
-import base64
 import os
 import time
 
 import app
-
-
-def basic(pw):
-    return {"Authorization": "Basic " + base64.b64encode(f"x:{pw}".encode()).decode()}
 
 
 def test_password():
@@ -15,9 +10,15 @@ def test_password():
     app.PASSWORD = ""
     assert c.get("/").status_code == 200
     app.PASSWORD = "secret"
-    assert c.get("/").status_code == 401
-    assert c.get("/", headers=basic("wrong")).status_code == 401
-    assert c.get("/", headers=basic("secret")).status_code == 200
+    assert c.get("/").headers["Location"].endswith("/login")
+    assert c.get("/api/status/x").status_code == 401
+    assert c.get("/login").status_code == 200
+    assert c.get("/static/favicon.svg").status_code == 200
+    assert c.post("/login", data={"password": "wrong"}).status_code == 401
+    assert c.post("/login", data={"password": "secret"}).status_code == 302
+    assert c.get("/").status_code == 200  # session cookie kept by the client
+    app.PASSWORD = "changed"
+    assert c.get("/").status_code == 302  # changing the password logs everyone out
     app.PASSWORD = ""
 
 
@@ -55,8 +56,24 @@ def test_options():
     assert "--embed-thumbnail" in audio and "320K" not in audio and "192K" in audio
 
 
+def test_security():
+    assert not app.is_public_url("http://127.0.0.1:8899/")
+    assert not app.is_public_url("http://169.254.169.254/latest/meta-data")
+    assert not app.is_public_url("http://10.0.0.5/")
+    assert not app.is_public_url("file:///etc/passwd")
+    assert not app.is_public_url("--exec=evil")
+    assert app.is_public_url("https://8.8.8.8/watch")
+
+    c = app.app.test_client()
+    r = c.post("/api/info", json={"url": "http://localhost/"})
+    assert r.status_code == 400
+    assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+
+
 if __name__ == "__main__":
     test_password()
     test_cleanup()
     test_options()
+    test_security()
     print("ok")

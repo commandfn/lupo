@@ -4,8 +4,21 @@
     {
       "name": "lupo",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["app.py"],
+      "runtimeArgs": [
+        "app.py"
+      ],
       "port": 8899
+    },
+    {
+      "name": "lupo-locked",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "LUPO_PASSWORD=localtest",
+        "PORT=8898",
+        "python3",
+        "app.py"
+      ],
+      "port": 8898
     }
   ]
 }
