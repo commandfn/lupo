@@ -951,11 +951,7 @@
       background: var(--pill-active-bg);
       color: var(--pill-active-fg);
     }
-    /* Each section has its own icon color; the active tab fills its tile with it */
-    .settings-tab[data-tab="appearance"] { --tab-color: #3b82f6; }
-    .settings-tab[data-tab="video"] { --tab-color: #ef4444; margin-top: 14px; }
-    .settings-tab[data-tab="audio"] { --tab-color: #d97706; }
-    .settings-tab[data-tab="metadata"] { --tab-color: #16a34a; }
+    .settings-tab[data-tab="video"] { margin-top: 14px; }
     .settings-tab-icon {
       width: 32px;
       height: 32px;
@@ -964,13 +960,12 @@
       border-radius: 8px;
       background: var(--surface-raised);
       border: 1px solid var(--card-border);
-      color: var(--tab-color);
       transition: background-color 0.15s, color 0.15s;
     }
     .settings-tab.active .settings-tab-icon {
-      background: var(--tab-color);
-      border-color: var(--tab-color);
-      color: #fff;
+      background: var(--bg);
+      border-color: var(--bg);
+      color: var(--fg);
     }
     .settings-close {
       position: absolute;
@@ -1436,9 +1431,10 @@
       </div>
 
       <button type="button" class="fetch-btn" id="fetchBtn" onclick="go()">
-        <!-- Carbon: arrow-right -->
-        <svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor">
-          <path d="M18 6l-1.43 1.393L24.15 15H4v2h20.15l-7.58 7.573L18 26l10-10L18 6z"/>
+        <!-- Carbon: cloud--download -->
+        <svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+          <path d="M23.75 10h-.65A7.5 7.5 0 008.9 10h-.65a6.25 6.25 0 00-1 12.42v-2A4.25 4.25 0 018.25 12h2.24l.12-.84a5.5 5.5 0 0110.88 0l.12.84h2.24a4.25 4.25 0 011 8.42v2a6.25 6.25 0 00-1-12.42z"/>
+          <path d="M17 26.17V14h-2v12.17l-2.59-2.58L11 25l5 5 5-5-1.41-1.41L17 26.17z"/>
         </svg>
         <span>fetch</span>
       </button>
