@@ -32,7 +32,7 @@
       --surface: #18181b;
       --surface-raised: #1c1c20;
       --surface-hover: #232328;
-      --track: #111114;
+      --track: #1a1a1e;
       --dialog-bg: #141416;
       --popup-bg: #0b0b0d;
       --border-strong: #3f3f46;
@@ -951,19 +951,26 @@
       background: var(--pill-active-bg);
       color: var(--pill-active-fg);
     }
+    /* Each section has its own icon color; the active tab fills its tile with it */
+    .settings-tab[data-tab="appearance"] { --tab-color: #3b82f6; }
+    .settings-tab[data-tab="video"] { --tab-color: #ef4444; margin-top: 14px; }
+    .settings-tab[data-tab="audio"] { --tab-color: #d97706; }
+    .settings-tab[data-tab="metadata"] { --tab-color: #16a34a; }
     .settings-tab-icon {
-      width: 28px;
-      height: 28px;
+      width: 32px;
+      height: 32px;
       display: grid;
       place-items: center;
-      border-radius: 7px;
+      border-radius: 8px;
       background: var(--surface-raised);
       border: 1px solid var(--card-border);
+      color: var(--tab-color);
+      transition: background-color 0.15s, color 0.15s;
     }
     .settings-tab.active .settings-tab-icon {
-      background: var(--bg);
-      border-color: var(--bg);
-      color: var(--fg);
+      background: var(--tab-color);
+      border-color: var(--tab-color);
+      color: #fff;
     }
     .settings-close {
       position: absolute;
@@ -998,7 +1005,7 @@
       min-width: 0;
     }
     .setting legend {
-      font-size: 0.92rem;
+      font-size: 1rem;
       font-weight: 600;
       padding: 0;
       margin-bottom: 10px;
@@ -1058,7 +1065,10 @@
       outline: 2px solid var(--fg);
       outline-offset: 2px;
     }
-    .setting:disabled .seg { opacity: 0.4; }
+    .setting:disabled .seg,
+    .setting:disabled .toggle-row { opacity: 0.4; }
+    .setting:disabled .toggle-row,
+    .setting:disabled .switch { cursor: not-allowed; }
     .setting:disabled span { cursor: not-allowed; }
     .setting:disabled .seg label:hover span { background: transparent; color: var(--fg-muted); }
 
@@ -1118,6 +1128,45 @@
       border-top: 1px solid var(--card-border);
     }
     .settings-foot .setting-hint { margin: 0; padding: 0; }
+    .card-btn.danger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #dc2626;
+      border-color: #dc2626;
+      color: #fff;
+      font-weight: 600;
+    }
+    .card-btn.danger:hover { background: #b91c1c; border-color: #b91c1c; }
+
+    .toggle-row .q-select { flex-shrink: 0; }
+
+    /* File name preview, one row per kind of download */
+    .file-preview {
+      margin-top: 10px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+    }
+    .file-preview-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+    }
+    .file-preview-row + .file-preview-row { border-top: 1px solid var(--card-border); }
+    .file-preview-icon {
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      background: var(--surface-raised);
+      color: var(--fg-muted);
+    }
+    .file-preview-name { font-size: 0.82rem; overflow-wrap: anywhere; }
+    .file-preview-kind { font-size: 0.7rem; color: var(--fg-subtle); }
     .settings-foot .card-btn { min-height: 38px; }
 
     @media (max-width: 600px) {
@@ -1141,6 +1190,7 @@
       }
       .settings-heading { width: 100%; padding: 8px 8px 10px; }
       .settings-tab { flex: 1; justify-content: center; }
+      .settings-tab[data-tab="video"] { margin-top: 0; }
       .settings-tab-icon { display: none; }
       .settings-body { padding: 20px 16px 28px; }
       .seg span { min-height: 44px; }
@@ -1412,6 +1462,15 @@
           <span class="settings-version">v{{ version }}</span>
           <h2 id="settingsTitle">settings</h2>
         </div>
+        <button type="button" class="settings-tab" data-tab="appearance" aria-current="false" onclick="showSettingsTab('appearance')">
+          <span class="settings-tab-icon">
+            <!-- half-filled circle: light and dark -->
+            <svg width="15" height="15" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <path d="M16 2a14 14 0 100 28 14 14 0 000-28zm0 26V4a12 12 0 010 24z"/>
+            </svg>
+          </span>
+          appearance
+        </button>
         <button type="button" class="settings-tab active" data-tab="video" aria-current="true" onclick="showSettingsTab('video')">
           <span class="settings-tab-icon">
             <!-- Carbon: video -->
@@ -1439,15 +1498,6 @@
             </svg>
           </span>
           metadata
-        </button>
-        <button type="button" class="settings-tab" data-tab="appearance" aria-current="false" onclick="showSettingsTab('appearance')">
-          <span class="settings-tab-icon">
-            <!-- half-filled circle: light and dark -->
-            <svg width="15" height="15" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
-              <path d="M16 2a14 14 0 100 28 14 14 0 000-28zm0 26V4a12 12 0 010 24z"/>
-            </svg>
-          </span>
-          appearance
         </button>
       </nav>
 
@@ -1502,17 +1552,42 @@ quality comes first: if you pick 4k and h264, you get 4k in another codec. if a 
           </fieldset>
 
           <fieldset class="setting">
-            <legend>extras</legend>
+            <legend>subtitles</legend>
             <label class="toggle-row">
-              <span>embed subtitles</span>
-              <input type="checkbox" class="switch" role="switch" name="embed_subs">
+              <span>preferred subtitle language</span>
+              <select class="q-select" name="subtitles">
+                <option value="none">none</option>
+                <option value="all">all languages</option>
+                <option value="en">english</option>
+                <option value="vi">tiếng việt</option>
+                <option value="es">español</option>
+                <option value="fr">français</option>
+                <option value="de">deutsch</option>
+                <option value="pt">português</option>
+                <option value="ru">русский</option>
+                <option value="ja">日本語</option>
+                <option value="ko">한국어</option>
+                <option value="zh">中文</option>
+                <option value="id">bahasa indonesia</option>
+                <option value="th">ไทย</option>
+                <option value="hi">हिन्दी</option>
+                <option value="ar">العربية</option>
+              </select>
             </label>
-            <p class="setting-hint">adds the subtitle tracks the uploader provided, not auto-generated captions.</p>
-            <label class="toggle-row">
-              <span>remove sponsor segments</span>
-              <input type="checkbox" class="switch" role="switch" name="sponsorblock">
-            </label>
-            <p class="setting-hint">youtube only. ffmpeg cuts out paid promotions marked in the community sponsorblock list. the video id is sent to sponsor.ajay.app to look them up.</p>
+            <p class="setting-hint">embeds the uploader's subtitles in this language into the video, if it has them. auto-generated captions aren't included.</p>
+          </fieldset>
+
+          <fieldset class="setting">
+            <legend>sponsor segments</legend>
+            <div class="seg">
+              <label><input type="radio" name="sponsorblock" value="off"><span>keep</span></label>
+              <label><input type="radio" name="sponsorblock" value="mark"><span>mark as chapters</span></label>
+              <label><input type="radio" name="sponsorblock" value="remove"><span>remove</span></label>
+            </div>
+            <p class="setting-hint">youtube only, for video and audio. finds paid promotions, self-promotion and subscribe reminders in the community sponsorblock list.
+mark as chapters: adds them as chapters you can skip.
+remove: ffmpeg cuts them out.
+the video id is sent to sponsor.ajay.app to look them up.</p>
           </fieldset>
         </section>
 
@@ -1543,6 +1618,15 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
             </div>
             <p class="setting-hint">used when ffmpeg converts to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have. off for flac, wav and original.</p>
           </fieldset>
+
+          <fieldset class="setting" id="loudnessField">
+            <legend>loudness</legend>
+            <label class="toggle-row">
+              <span>even out loudness</span>
+              <input type="checkbox" class="switch" role="switch" name="loudnorm">
+            </label>
+            <p class="setting-hint">ffmpeg brings every track to the same loudness as streaming apps (-14 LUFS), so quiet and loud songs play at a similar volume. off for original, which isn't re-encoded.</p>
+          </fieldset>
         </section>
 
         <section class="settings-panel" data-panel="metadata" hidden>
@@ -1558,6 +1642,43 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
               <input type="checkbox" class="switch" role="switch" name="embed_thumbnail">
             </label>
             <p class="setting-hint">skipped for webm and wav files, which can't hold cover art.</p>
+            <label class="toggle-row">
+              <span>embed chapters</span>
+              <input type="checkbox" class="switch" role="switch" name="embed_chapters">
+            </label>
+            <p class="setting-hint">keeps the video's chapter markers, so players can jump between sections. flac and wav files can't hold them.</p>
+          </fieldset>
+
+          <fieldset class="setting">
+            <legend>file name</legend>
+            <div class="seg">
+              <label><input type="radio" name="filename" value="title"><span>title</span></label>
+              <label><input type="radio" name="filename" value="uploader"><span>uploader - title</span></label>
+            </div>
+            <div class="file-preview">
+              <div class="file-preview-row">
+                <span class="file-preview-icon">
+                  <svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+                    <path d="M21 26H4a2 2 0 01-2-2V8a2 2 0 012-2h17a2 2 0 012 2v4.06l5.42-3.87A1 1 0 0130 9v14a1 1 0 01-1.58.81L23 19.94V24a2 2 0 01-2 2zM4 8v16h17v-6a1 1 0 011.58-.81L28 21.06V10.94l-5.42 3.87A1 1 0 0121 14V8z"/>
+                  </svg>
+                </span>
+                <div>
+                  <div class="file-preview-name" id="videoNamePreview"></div>
+                  <div class="file-preview-kind">video file preview</div>
+                </div>
+              </div>
+              <div class="file-preview-row">
+                <span class="file-preview-icon">
+                  <svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+                    <path d="M25 4H12a2 2 0 00-2 2v14.55a4.5 4.5 0 102 3.74V11h13v7.55a4.5 4.5 0 102 3.74V6a2 2 0 00-2-2zM7.5 27a2.5 2.5 0 112.5-2.5A2.5 2.5 0 017.5 27zM12 9V6h13v3zm10.5 16a2.5 2.5 0 112.5-2.5A2.5 2.5 0 0122.5 25z"/>
+                  </svg>
+                </span>
+                <div>
+                  <div class="file-preview-name" id="audioNamePreview"></div>
+                  <div class="file-preview-kind">audio file preview</div>
+                </div>
+              </div>
+            </div>
           </fieldset>
         </section>
 
@@ -1575,7 +1696,13 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
 
         <div class="settings-foot">
           <p class="setting-hint">saved in this browser and used for every download.</p>
-          <button type="button" class="card-btn" onclick="resetSettings()">reset to defaults</button>
+          <button type="button" class="card-btn danger" onclick="resetSettings()">
+            <!-- Carbon: reset -->
+            <svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <path d="M18 28A12 12 0 106 16v6.2l-3.6-3.6L1 20l6 6 6-6-1.4-1.4L8 22.2V16a10 10 0 1110 10z"/>
+            </svg>
+            reset to defaults
+          </button>
         </div>
       </form>
     </div>
@@ -1640,8 +1767,8 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
     const DEFAULT_SETTINGS = {
       quality: 'max', codec: 'h264', container: 'auto',
       audio_format: 'mp3', audio_bitrate: '192',
-      embed_metadata: true, embed_thumbnail: false, embed_subs: false, sponsorblock: false,
-      theme: 'auto',
+      embed_metadata: true, embed_thumbnail: false, subtitles: 'none', embed_chapters: true,
+      sponsorblock: 'off', filename: 'title', loudnorm: false, theme: 'auto',
     };
     const settingsDialog = document.getElementById('settingsDialog');
     const settingsForm = document.getElementById('settingsForm');
@@ -1649,7 +1776,15 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
 
     function loadSettings() {
       try {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+        // sponsorblock used to be an on/off switch for removing
+        if (typeof saved.sponsorblock === 'boolean') saved.sponsorblock = saved.sponsorblock ? 'remove' : 'off';
+        // embed_subs was an on/off switch for all languages
+        if (typeof saved.embed_subs === 'boolean') {
+          saved.subtitles = saved.subtitles || (saved.embed_subs ? 'all' : 'none');
+          delete saved.embed_subs;
+        }
+        return { ...DEFAULT_SETTINGS, ...saved };
       } catch (_) {
         return { ...DEFAULT_SETTINGS };
       }
@@ -1663,6 +1798,11 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         else field.value = value;
       }
       document.getElementById('bitrateField').disabled = ['flac', 'wav', 'best'].includes(settings.audio_format);
+      document.getElementById('loudnessField').disabled = settings.audio_format === 'best';
+      const name = settings.filename === 'uploader' ? 'Rick Astley - Never Gonna Give You Up' : 'Never Gonna Give You Up';
+      const videoExt = settings.container !== 'auto' ? settings.container : (['av1', 'vp9'].includes(settings.codec) ? 'webm' : 'mp4');
+      document.getElementById('videoNamePreview').textContent = `${name}.${videoExt}`;
+      document.getElementById('audioNamePreview').textContent = `${name}.${settings.audio_format === 'best' ? 'opus' : settings.audio_format}`;
     }
 
     function saveSettings() {
@@ -2058,6 +2198,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
             height,
             options: settings,
             title: c.title || '',
+            uploader: c.uploader || '',
           }),
         });
         const data = await res.json();

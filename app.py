@@ -137,6 +137,14 @@ AUDIO_FORMATS = {"mp3", "m4a", "opus", "flac", "wav", "best"}
 AUDIO_BITRATES = {"320", "256", "192", "128", "96"}
 # Thumbnails can't be embedded into these, and yt-dlp fails the whole download if asked to.
 NO_THUMBNAIL = {"wav", "webm"}
+NO_CHAPTERS = {"wav"}
+SPONSORBLOCK = {"off", "mark", "remove"}
+SPONSOR_CATEGORIES = "sponsor,selfpromo,interaction"
+FILENAME_STYLES = {"title", "uploader"}
+# "none", "all", or a language code; yt-dlp gets "<code>.*" so en also matches en-US, en-GB
+SUBTITLE_LANGS = {"none", "all", "en", "vi", "es", "fr", "de", "pt", "ru", "ja", "ko", "zh", "id", "th", "hi", "ar"}
+# Single-pass EBU R128 loudness to streaming level (-14 LUFS)
+LOUDNORM = "ExtractAudio:-af loudnorm=I=-14:TP=-1.5:LRA=11"
 
 DEFAULT_OPTIONS = {
     "codec": "h264",
@@ -145,8 +153,11 @@ DEFAULT_OPTIONS = {
     "audio_bitrate": "192",
     "embed_metadata": True,
     "embed_thumbnail": False,
-    "embed_subs": False,
-    "sponsorblock": False,
+    "subtitles": "none",
+    "embed_chapters": True,
+    "sponsorblock": "off",
+    "filename": "title",
+    "loudnorm": False,
 }
 
 
@@ -159,13 +170,21 @@ def clean_options(raw):
         "container": {"auto", *CONTAINERS},
         "audio_format": AUDIO_FORMATS,
         "audio_bitrate": AUDIO_BITRATES,
+        "sponsorblock": SPONSORBLOCK,
+        "filename": FILENAME_STYLES,
+        "subtitles": SUBTITLE_LANGS,
     }
     for key, values in allowed.items():
         if raw.get(key) in values:
             opts[key] = raw[key]
-    for key in ("embed_metadata", "embed_thumbnail", "embed_subs", "sponsorblock"):
+    for key in ("embed_metadata", "embed_thumbnail", "embed_chapters", "loudnorm"):
         if isinstance(raw.get(key), bool):
             opts[key] = raw[key]
+    # Pages cached from before these were on/off switches
+    if raw.get("sponsorblock") is True:
+        opts["sponsorblock"] = "remove"
+    if raw.get("embed_subs") is True and "subtitles" not in raw:
+        opts["subtitles"] = "all"
     return opts
 
 
@@ -176,6 +195,9 @@ def build_command(url, out_template, audio, height, opts):
         cmd += ["-x"]
         if opts["audio_format"] != "best":
             cmd += ["--audio-format", opts["audio_format"], "--audio-quality", opts["audio_bitrate"] + "K"]
+            # "best" copies the stream as-is, and ffmpeg can't filter a copied stream
+            if opts["loudnorm"]:
+                cmd += ["--postprocessor-args", LOUDNORM]
         final_ext = opts["audio_format"]
     else:
         vcodec, acodec, auto_container = VIDEO_CODECS[opts["codec"]]
@@ -187,11 +209,16 @@ def build_command(url, out_template, audio, height, opts):
             "--merge-output-format", merge,
         ]
         final_ext = merge.split("/")[0]
-        if opts["embed_subs"]:
-            cmd += ["--embed-subs", "--sub-langs", "all,-live_chat"]
-        if opts["sponsorblock"]:
-            cmd += ["--sponsorblock-remove", "sponsor"]
+        if opts["subtitles"] != "none":
+            langs = "all" if opts["subtitles"] == "all" else opts["subtitles"] + ".*"
+            cmd += ["--embed-subs", "--sub-langs", langs + ",-live_chat"]
 
+    if opts["sponsorblock"] == "remove":
+        cmd += ["--sponsorblock-remove", SPONSOR_CATEGORIES]
+    elif opts["sponsorblock"] == "mark":
+        cmd += ["--sponsorblock-mark", SPONSOR_CATEGORIES]
+    if (opts["embed_chapters"] or opts["sponsorblock"] == "mark") and final_ext not in NO_CHAPTERS:
+        cmd += ["--embed-chapters"]
     if opts["embed_metadata"]:
         cmd += ["--embed-metadata"]
     if opts["embed_thumbnail"] and final_ext not in NO_THUMBNAIL:
@@ -199,6 +226,14 @@ def build_command(url, out_template, audio, height, opts):
 
     cmd += ["--", url]  # "--" stops a URL like "--exec ..." being read as an option
     return cmd
+
+
+def download_name(job, ext, filename_style):
+    name = job.get("title", "").strip()
+    if filename_style == "uploader" and job.get("uploader", "").strip() and name:
+        name = f"{job['uploader'].strip()} - {name}"
+    name = "".join(c for c in name if c not in r'\/:*?"<>|' and c.isprintable()).strip()[:150].strip()
+    return f"{name}{ext}" if name else None
 
 
 def run_download(job_id, url, audio, height, opts):
@@ -234,13 +269,7 @@ def run_download(job_id, url, audio, height, opts):
         job["status"] = "done"
         job["file"] = chosen
         ext = os.path.splitext(chosen)[1]
-        title = job.get("title", "").strip()
-        # Sanitize title for filename
-        if title:
-            safe_title = "".join(c for c in title if c not in r'\/:*?"<>|').strip()[:100].strip()
-            job["filename"] = f"{safe_title}{ext}" if safe_title else os.path.basename(chosen)
-        else:
-            job["filename"] = os.path.basename(chosen)
+        job["filename"] = download_name(job, ext, opts["filename"]) or os.path.basename(chosen)
     except subprocess.TimeoutExpired:
         job["status"] = "error"
         job["error"] = "Download timed out (5 min limit)"
@@ -335,7 +364,8 @@ def start_download():
     height = data.get("height")
     height = height if isinstance(height, int) and 0 < height <= 10000 else None
     opts = clean_options(data.get("options"))
-    title = data.get("title", "")
+    title = str(data.get("title") or "")[:300]
+    uploader = str(data.get("uploader") or "")[:150]
 
     if not url:
         return jsonify({"error": "No URL provided"}), 400
@@ -343,7 +373,7 @@ def start_download():
         return jsonify(BAD_URL), 400
 
     job_id = uuid.uuid4().hex[:10]
-    jobs[job_id] = {"status": "downloading", "url": url, "title": title}
+    jobs[job_id] = {"status": "downloading", "url": url, "title": title, "uploader": uploader}
 
     thread = threading.Thread(target=run_download, args=(job_id, url, audio, height, opts))
     thread.daemon = True

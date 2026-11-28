@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
 - Download videos from 1000+ supported sites (via [yt-dlp](https://github.com/yt-dlp/yt-dlp))
 - MP4 video or MP3 audio extraction
 - Quality/resolution picker
-- Settings for codec (h264, h265, av1, vp9), container, audio format and bitrate, subtitles, SponsorBlock, embedded metadata and cover art, and a light, dark or auto theme
+- Settings for codec (h264, h265, av1, vp9), container, audio format and bitrate, loudness normalization, subtitle language, SponsorBlock (mark or remove), chapters, metadata and cover art, file names, and a light, dark or auto theme
 - Bulk downloads: paste up to 50 links, one per line, fetched 3 at a time, then "download all"
 - Automatic URL deduplication
 - Clean, responsive UI — no frameworks, no build step

@@ -24,9 +24,9 @@ def test_cleanup():
 
 
 def test_options():
-    opts = app.clean_options({"codec": "av1", "container": "--exec rm", "audio_bitrate": 5, "embed_subs": "yes"})
+    opts = app.clean_options({"codec": "av1", "container": "--exec rm", "audio_bitrate": 5, "subtitles": "en,--exec"})
     assert opts["codec"] == "av1" and opts["container"] == "auto"
-    assert opts["audio_bitrate"] == "192" and opts["embed_subs"] is False
+    assert opts["audio_bitrate"] == "192" and opts["subtitles"] == "none"
 
     cmd = app.build_command("--exec=evil", "out", False, 720, opts)
     assert cmd[-2:] == ["--", "--exec=evil"]
@@ -37,6 +37,24 @@ def test_options():
     assert "--embed-thumbnail" not in app.build_command("u", "o", False, None, thumb)  # webm
     audio = app.build_command("u", "o", True, None, dict(thumb, audio_format="mp3"))
     assert "--embed-thumbnail" in audio and "320K" not in audio and "192K" in audio
+
+    assert app.clean_options({"sponsorblock": True})["sponsorblock"] == "remove"  # old on/off value
+    assert app.clean_options({"embed_subs": True})["subtitles"] == "all"  # old on/off value
+    subs = app.build_command("u", "o", False, None, dict(app.DEFAULT_OPTIONS, subtitles="vi"))
+    assert subs[subs.index("--sub-langs") + 1] == "vi.*,-live_chat"
+    assert "--embed-subs" not in app.build_command("u", "o", False, None, app.DEFAULT_OPTIONS)
+    assert app.clean_options({"sponsorblock": "--exec", "filename": "x"}) == app.DEFAULT_OPTIONS
+    loud = dict(app.DEFAULT_OPTIONS, loudnorm=True)
+    assert app.LOUDNORM in app.build_command("u", "o", True, None, loud)
+    assert app.LOUDNORM not in app.build_command("u", "o", True, None, dict(loud, audio_format="best"))
+    mark = app.build_command("u", "o", False, None, dict(app.DEFAULT_OPTIONS, sponsorblock="mark", embed_chapters=False))
+    assert "--sponsorblock-mark" in mark and "--embed-chapters" in mark
+    assert "--embed-chapters" not in app.build_command("u", "o", True, None, dict(app.DEFAULT_OPTIONS, audio_format="wav"))
+
+    job = {"title": "Song/Name", "uploader": "Artist"}
+    assert app.download_name(job, ".mp3", "uploader") == "Artist - SongName.mp3"
+    assert app.download_name(job, ".mp3", "title") == "SongName.mp3"
+    assert app.download_name({"title": ""}, ".mp3", "title") is None
 
 
 def test_security():
