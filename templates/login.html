@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lupo · sign in</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    /* Same tokens as index.html so the login reads as the same app */
+    :root {
+      --bg: #121214;
+      --fg: #f4f4f5;
+      --fg-muted: #a1a1aa;
+      --card-border: #27272c;
+      --input-bg: #161619;
+      --input-border: #2c2c32;
+      --error: #f87171;
+      --font-mono: 'IBM Plex Mono', monospace;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-weight: 500;
+      -webkit-font-smoothing: antialiased;
+    }
+    .login {
+      width: 100%;
+      max-width: 360px;
+    }
+    .login img {
+      display: block;
+      width: 96px;
+      height: auto;
+      margin: 0 auto 18px;
+    }
+    h1 {
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      text-align: center;
+    }
+    .lede {
+      margin: 6px 0 26px;
+      font-size: 0.78rem;
+      line-height: 1.6;
+      color: var(--fg-muted);
+      text-align: center;
+    }
+    label {
+      display: block;
+      margin-bottom: 8px;
+      font-size: 0.8rem;
+      color: var(--fg-muted);
+    }
+    input {
+      width: 100%;
+      min-height: 48px;
+      padding: 0 14px;
+      background: var(--input-bg);
+      border: 1px solid var(--input-border);
+      border-radius: 12px;
+      color: var(--fg);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    input:focus-visible {
+      outline: 2px solid var(--fg);
+      outline-offset: 2px;
+    }
+    .error {
+      margin-top: 10px;
+      font-size: 0.76rem;
+      color: var(--error);
+    }
+    /* Light pill, the page's "selected" motif, marks the one action here */
+    button {
+      width: 100%;
+      min-height: 48px;
+      margin-top: 16px;
+      border: none;
+      border-radius: 12px;
+      background: var(--fg);
+      color: var(--bg);
+      font: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #e4e4e7; }
+    button:focus-visible {
+      outline: 2px solid var(--fg);
+      outline-offset: 3px;
+    }
+    footer {
+      margin-top: 40px;
+      font-size: 0.72rem;
+      color: #8a8a93;
+    }
+  </style>
+</head>
+<body>
+  <main class="login">
+    <img src="/static/mascot.svg" alt="">
+    <h1>lupo downloader</h1>
+    <p class="lede">this server is private. enter the password to continue.</p>
+    <form method="post" action="/login">
+      <label for="password">password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus
+             {% if error %}aria-invalid="true" aria-describedby="loginError"{% endif %}>
+      {% if error %}<p class="error" id="loginError" role="alert">{{ error }}</p>{% endif %}
+      <button type="submit">unlock</button>
+    </form>
+  </main>
+  <footer>v{{ version }}</footer>
+</body>
+</html>

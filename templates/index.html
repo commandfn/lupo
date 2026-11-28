@@ -509,6 +509,7 @@
 
     .card {
       display: flex;
+      align-items: flex-start;
       gap: 16px;
       border: 1px solid var(--card-border);
       border-radius: 14px;
@@ -522,10 +523,11 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
+    /* 16:9 like the videos themselves, sized so the body (2-line title, meta, one action row) matches its height */
     .card-thumb {
-      width: 120px;
-      min-width: 120px;
-      height: 76px;
+      width: 176px;
+      min-width: 176px;
+      aspect-ratio: 16 / 9;
       border-radius: 8px;
       overflow: hidden;
       background: #1c1c20;
@@ -537,6 +539,17 @@
       height: 100%;
       object-fit: cover;
       display: block;
+    }
+    .card-duration {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(0, 0, 0, 0.78);
+      color: #fff;
+      font-size: 0.68rem;
+      line-height: 1.5;
     }
     .card-thumb .no-thumb {
       width: 100%;
@@ -578,16 +591,22 @@
     .card-title {
       font-size: 0.88rem;
       font-weight: 500;
+      line-height: 1.4;
       color: var(--fg);
       margin-bottom: 4px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
       overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
     }
     .card-meta {
       font-size: 0.72rem;
-      color: var(--fg-subtle);
-      margin-bottom: 10px;
+      color: var(--fg-muted);
+      margin-bottom: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .card-actions {
@@ -613,6 +632,41 @@
       background: #27272e;
       border-color: #3f3f46;
     }
+    /* The one main action on a card uses the light "selected" pill */
+    .card-btn.primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 36px;
+      padding: 0 16px;
+      background: var(--pill-active-bg);
+      border-color: var(--pill-active-bg);
+      color: var(--pill-active-fg);
+      font-weight: 600;
+    }
+    .card-btn.primary:hover {
+      background: #e4e4e7;
+      border-color: #e4e4e7;
+    }
+    .q-select {
+      min-height: 36px;
+      padding: 0 30px 0 12px;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      background: #1c1c20 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23a1a1aa' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") no-repeat right 11px center;
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 500;
+      appearance: none;
+      cursor: pointer;
+    }
+    .q-select:hover { border-color: #3f3f46; }
+    .q-select:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+    .card-format {
+      font-size: 0.72rem;
+      color: var(--fg-muted);
+    }
     .card-btn.done {
       background: rgba(34, 197, 94, 0.15);
       border-color: rgba(34, 197, 94, 0.4);
@@ -634,28 +688,6 @@
     .card-status.downloading { color: #cbd5e1; }
     .card-status.done { color: var(--success); }
     .card-status.error { color: var(--error); }
-
-    .q-chip {
-      padding: 4px 10px;
-      border: 1px solid var(--card-border);
-      border-radius: 6px;
-      background: transparent;
-      color: var(--fg-muted);
-      font-family: var(--font-mono);
-      font-size: 0.7rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.18s;
-    }
-    .q-chip:hover {
-      color: var(--fg);
-      border-color: #3f3f46;
-    }
-    .q-chip.active {
-      background: #2a2a30;
-      color: var(--fg);
-      border-color: #52525b;
-    }
 
     /* Error card */
     .card.card-error {
@@ -1048,8 +1080,10 @@
       .top-bar { padding: 18px 20px; }
       .top-actions-right { right: 20px; }
       .main-wrapper { padding: 20px 16px 60px; }
-      .card { flex-direction: column; }
-      .card-thumb { width: 100%; min-width: unset; height: 140px; }
+      .card { flex-direction: column; align-items: stretch; }
+      .card-thumb { width: 100%; min-width: unset; }
+      .card-actions .card-btn.primary { flex: 1; justify-content: center; min-height: 44px; }
+      .q-select { min-height: 44px; }
       .controls-row { flex-wrap: wrap; }
       .mode-group { width: 100%; justify-content: space-around; }
       .mode-btn { flex: 1; justify-content: center; }
@@ -1634,10 +1668,9 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       return `${m}:${sec.toString().padStart(2, '0')}`;
     }
 
+    // Escapes for HTML text and quoted attributes. Site data (titles, thumbnails) is untrusted.
     function esc(s) {
-      const d = document.createElement('div');
-      d.textContent = s;
-      return d.innerHTML;
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     }
 
     function friendlyError(err) {
@@ -1810,7 +1843,8 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
           </svg>
         </div>`;
       } else if (c.thumbnail) {
-        thumbHtml = `<img src="${c.thumbnail}" alt="" loading="lazy">`;
+        thumbHtml = `<img src="${esc(c.thumbnail)}" alt="" loading="lazy">`
+          + (c.duration ? `<span class="card-duration">${fmtDur(c.duration)}</span>` : '');
       } else {
         thumbHtml = `<div class="no-thumb">
           <!-- Carbon: image -->
@@ -1821,23 +1855,32 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         </div>`;
       }
 
-      let qualityChips = '';
-      if (!isAudio && c.formats && c.formats.length > 1) {
-        qualityChips = c.formats.map(f =>
-          `<button type="button" class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}" onclick="pickFormat(${idx}, '${f.id}')">${f.label}</button>`
-        ).join('');
+      // Video: one quality dropdown. Audio: say what file the settings will produce.
+      let formatHtml = '';
+      if (isAudio) {
+        const lossy = !['flac', 'wav', 'best'].includes(settings.audio_format);
+        const name = settings.audio_format === 'best' ? 'original audio' : settings.audio_format;
+        formatHtml = `<span class="card-format">${esc(name)}${lossy ? ' · ' + esc(settings.audio_bitrate) + 'kbps' : ''}</span>`;
+      } else if (c.formats && c.formats.length > 1) {
+        formatHtml = `<select class="q-select" aria-label="Quality for ${esc(c.title || 'this video')}" onchange="pickFormat(${idx}, this.selectedIndex)">`
+          + c.formats.map(f => `<option${f.id === c.selectedFormatId ? ' selected' : ''}>${esc(f.label)}</option>`).join('')
+          + `</select>`;
+      } else if (c.formats && c.formats.length === 1) {
+        formatHtml = `<span class="card-format">${esc(c.formats[0].label)}</span>`;
       }
+
+      const dlIcon = `<svg width="14" height="14" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M26 24v4H6v-4H4v4a2 2 0 002 2h20a2 2 0 002-2v-4zM26 14l-1.41-1.41L17 20.17V2h-2v18.17l-7.59-7.58L6 14l10 10 10-10z"/></svg>`;
 
       let actionHtml = '';
       if (c.status === 'ready') {
-        actionHtml = `<button type="button" class="card-btn" onclick="dlCard(${idx})">Download</button>${qualityChips}`;
+        actionHtml = `<button type="button" class="card-btn primary" onclick="dlCard(${idx})">${dlIcon}download</button>${formatHtml}`;
       } else if (c.status === 'downloading') {
-        actionHtml = `<span class="card-status downloading"><span class="spin"></span> downloading...</span>`;
+        actionHtml = `<span class="card-status downloading"><span class="spin"></span> downloading, this can take a minute</span>`;
       } else if (c.status === 'done') {
-        actionHtml = `<button type="button" class="card-btn done" onclick="saveCard(${idx})">Save</button>
-          <span class="card-status done">${esc(c.filename || 'Ready')}</span>`;
+        actionHtml = `<span class="card-status done">saved to your downloads</span>
+          <button type="button" class="card-btn" onclick="saveCard(${idx})">save again</button>`;
       } else if (c.status === 'error') {
-        actionHtml = `<button type="button" class="card-btn error" onclick="dlCard(${idx})">Retry</button>
+        actionHtml = `<button type="button" class="card-btn error" onclick="dlCard(${idx})">try again</button>
           <span class="card-status error">${esc(friendlyError(c.error))}</span>`;
       }
 
@@ -1845,7 +1888,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         <div class="card-thumb">${thumbHtml}</div>
         <div class="card-body">
           <div class="card-title" title="${esc(c.title || 'Untitled')}">${esc(c.title || 'Untitled')}</div>
-          <div class="card-meta">${esc(c.uploader)}${c.duration ? ' · ' + fmtDur(c.duration) : ''}</div>
+          <div class="card-meta">${esc(c.uploader)}${c.duration && (isAudio || !c.thumbnail) ? ' · ' + fmtDur(c.duration) : ''}</div>
           <div class="card-actions">${actionHtml}</div>
         </div>
       `;
@@ -1862,9 +1905,9 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       document.getElementById('cards').appendChild(bar);
     }
 
-    function pickFormat(idx, formatId) {
-      cardData[idx].selectedFormatId = formatId;
-      renderCard(idx);
+    function pickFormat(idx, formatIndex) {
+      // No re-render: keeps keyboard focus on the dropdown
+      cardData[idx].selectedFormatId = cardData[idx].formats[formatIndex].id;
     }
 
     async function dlCard(idx) {
