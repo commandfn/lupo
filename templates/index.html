@@ -1284,7 +1284,7 @@
         </span>
         <textarea id="urls" rows="1" placeholder="paste one or more links, one per line" aria-label="Links to download" aria-describedby="urlHint" autocomplete="off" spellcheck="false"></textarea>
       </div>
-      <p class="input-hint" id="urlHint">enter to fetch · shift+enter for a new line</p>
+      <p class="input-hint" id="urlHint" hidden></p>
     </div>
 
     <!-- Controls Row -->
@@ -1690,6 +1690,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
 
     function friendlyError(err) {
       if (!err) return 'Download failed';
+      if (/not a bot|Sign in to confirm|player response|PO Token|po_token/i.test(err)) return 'YouTube is blocking this server right now. Links from other sites still work.';
       if (err.includes('Unsupported URL')) return 'This URL is not supported';
       if (err.includes('Video unavailable')) return 'Video is unavailable or private';
       if (err.includes('Private video')) return 'This video is private';
@@ -1711,9 +1712,8 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       inputField.style.height = 'auto';
       inputField.style.height = inputField.scrollHeight + 'px';
       const count = parseUrls(inputField.value).length;
-      urlHint.textContent = count > 1
-        ? `${Math.min(count, MAX_LINKS)} links${count > MAX_LINKS ? ` (only the first ${MAX_LINKS} are fetched)` : ''} · enter to fetch all`
-        : 'enter to fetch · shift+enter for a new line';
+      urlHint.hidden = count < 2;
+      urlHint.textContent = `${Math.min(count, MAX_LINKS)} links${count > MAX_LINKS ? ` (only the first ${MAX_LINKS} are fetched)` : ''}`;
     }
 
     inputField.addEventListener('input', updateLinkBox);

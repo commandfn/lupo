@@ -4,7 +4,9 @@ import time
 import uuid
 import glob
 import json
+import shutil
 import socket
+import tempfile
 import hashlib
 import ipaddress
 import subprocess
@@ -73,6 +75,26 @@ def is_public_url(url):
 
 
 BAD_URL = {"error": "Only public http or https links are supported"}
+
+# Optional browser cookies (Netscape cookies.txt) so YouTube treats the server like a
+# signed-in browser. On Render, add it as a Secret File named cookies.txt. yt-dlp writes
+# cookies back after each run, and secret files are read-only, so it works on a copy.
+COOKIES_SOURCE = os.environ.get("LUPO_COOKIES_FILE", "/etc/secrets/cookies.txt")
+COOKIES_FILE = None
+if os.path.isfile(COOKIES_SOURCE):
+    COOKIES_FILE = os.path.join(tempfile.gettempdir(), "lupo-cookies.txt")
+    shutil.copyfile(COOKIES_SOURCE, COOKIES_FILE)
+
+
+def ytdlp(*args):
+    return ["yt-dlp", *(["--cookies", COOKIES_FILE] if COOKIES_FILE else []), *args]
+
+
+def ytdlp_error(result, url):
+    """Log yt-dlp's full stderr for the server logs, return its last line for the user."""
+    stderr = result.stderr.strip()
+    print(f"yt-dlp failed for {url}:\n{stderr[-2000:]}", flush=True)
+    return stderr.split("\n")[-1] if stderr else "yt-dlp failed without an error message"
 
 jobs = {}
 
@@ -193,7 +215,7 @@ def clean_options(raw):
 
 
 def build_command(url, out_template, audio, height, opts):
-    cmd = ["yt-dlp", "--no-playlist", "-o", out_template, "--print", "after_move:filepath"]
+    cmd = ytdlp("--no-playlist", "-o", out_template, "--print", "after_move:filepath")
 
     if audio:
         cmd += ["-x"]
@@ -234,7 +256,7 @@ def run_download(job_id, url, audio, height, opts):
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if result.returncode != 0:
             job["status"] = "error"
-            job["error"] = result.stderr.strip().split("\n")[-1]
+            job["error"] = ytdlp_error(result, url)
             return
 
         files = glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*"))
@@ -286,11 +308,11 @@ def get_info():
     if not is_public_url(url):
         return jsonify(BAD_URL), 400
 
-    cmd = ["yt-dlp", "--no-playlist", "-j", "--", url]
+    cmd = ytdlp("--no-playlist", "-j", "--", url)
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
-            return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
+            return jsonify({"error": ytdlp_error(result, url)}), 400
 
         info = parse_ytdlp_json(result.stdout)
 
@@ -334,11 +356,11 @@ def get_playlist_info():
     if not is_public_url(url):
         return jsonify(BAD_URL), 400
 
-    cmd = ["yt-dlp", "--flat-playlist", "-J", "--", url]
+    cmd = ytdlp("--flat-playlist", "-J", "--", url)
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
-            return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
+            return jsonify({"error": ytdlp_error(result, url)}), 400
 
         info = json.loads(result.stdout)
         entries = info.get("entries", [])
