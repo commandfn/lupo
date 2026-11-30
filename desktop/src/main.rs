@@ -365,6 +365,8 @@ fn looks_like_playlist(url: &str) -> bool {
 
 /// Shows the file in Finder / Explorer.
 fn reveal(path: &std::path::Path) {
+    // Deleted since the last render: Finder would follow it into the Trash, so open the folder instead
+    let path = if path.exists() { path } else { path.parent().unwrap_or(path) };
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").arg("-R").arg(path).spawn();
     #[cfg(windows)]
@@ -562,6 +564,7 @@ impl Lupo {
                 m.extend(job.speed.map(|s| format!("{}/s", bytes(s))));
                 (m.join(" · "), false)
             }
+            State::Done(path) if !path.exists() => ("file was moved or deleted".into(), false),
             State::Done(_) => {
                 let mut m: Vec<String> = job.seconds.map(duration).into_iter().collect();
                 m.extend(job.total.map(bytes));
@@ -579,7 +582,7 @@ impl Lupo {
             _ => None,
         };
         let done_file = match &job.state {
-            State::Done(path) => Some(path.clone()),
+            State::Done(path) => Some(path.clone()).filter(|p| p.exists()),
             _ => None,
         };
         let meta = match (&item.playlist, failed) {
