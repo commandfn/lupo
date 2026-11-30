@@ -1,5 +1,5 @@
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, Theme,
+    ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     progress::Progress,
@@ -7,6 +7,8 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
 };
 use std::borrow::Cow;
+
+mod settings;
 
 use gpui_kit::{
     App, AppContext as _, Bounds, FontWeight, Context, Div, InteractiveElement as _, IntoElement,
@@ -17,20 +19,14 @@ use gpui_kit::{
 
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             cx.text_system()
                 .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())
                 .expect("bundled fonts load");
             Theme::sync_system_appearance(None, cx);
-            let theme = Theme::global_mut(cx);
-            theme.font_family = "IBM Plex Mono".into();
-            theme.mono_font_family = "IBM Plex Mono".into();
-            theme.font_size = px(13.);
-            theme.radius = px(4.);
-            theme.radius_lg = px(6.);
-            theme.shadow = false;
+            settings::style_theme(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -95,6 +91,9 @@ struct Lupo {
     save_to: SharedString,
     tab: usize,
     items: Vec<Item>,
+    settings: settings::Settings,
+    settings_open: bool,
+    section: usize,
 }
 
 impl Lupo {
@@ -141,6 +140,9 @@ impl Lupo {
             save_to: "Downloads".into(),
             tab: 0,
             items,
+            settings: settings::Settings::default(),
+            settings_open: false,
+            section: 0,
         }
     }
 
@@ -155,7 +157,7 @@ impl Lupo {
 }
 
 /// A 4K-style toolbar picker: dim label, bright value, caret, popup menu of choices.
-fn picker(
+pub(crate) fn picker(
     id: &'static str,
     label: &'static str,
     value: SharedString,
@@ -276,7 +278,15 @@ impl Lupo {
                     .child(div().child(self.save_to.clone())),
             )
             .child(div().flex_1())
-            .child(Button::new("settings").ghost().icon(IconName::Settings))
+            .child(
+                Button::new("settings")
+                    .ghost()
+                    .icon(IconName::Settings)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings_open = true;
+                        cx.notify();
+                    })),
+            )
     }
 
     fn row(&self, ix: usize, item: &Item, cx: &App) -> impl IntoElement {
@@ -314,10 +324,10 @@ impl Lupo {
                     .items_center()
                     .justify_center()
                     .text_color(theme.muted_foreground)
-                    .child(match item.kind {
-                        Kind::Video => IconName::Play,
-                        Kind::Audio => IconName::Bell,
-                    }),
+                    .child(Icon::new(match item.kind {
+                        Kind::Video => gpui_kit::assets::IconName::Play,
+                        Kind::Audio => gpui_kit::assets::IconName::Music,
+                    })),
             )
             .child(
                 div()
@@ -351,9 +361,11 @@ impl Render for Lupo {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.visible().count();
         let toolbar = self.toolbar(cx);
+        let overlay = self.settings_open.then(|| self.settings_overlay(cx));
         let rows: Vec<_> = self.visible().map(|(ix, item)| self.row(ix, item, cx)).collect();
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(cx.theme().background)
@@ -402,5 +414,6 @@ impl Render for Lupo {
                         )
                     }),
             )
+            .children(overlay)
     }
 }
