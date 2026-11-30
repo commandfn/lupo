@@ -2,6 +2,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     notification::Notification,
     progress::Progress,
@@ -17,7 +18,7 @@ mod tools;
 
 use download::{Handle, Shared, State};
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Bounds, Context, Div, Entity, Hsla, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
     ObjectFit, StyledImage as _, WindowOptions, div, img, prelude::FluentBuilder as _, px, size,
@@ -84,6 +85,7 @@ const QUALITIES: [&str; 8] = ["best", "2160p", "1440p", "1080p", "720p", "480p",
 const VIDEO_FORMATS: [&str; 3] = ["mp4", "webm", "mkv"];
 const AUDIO_FORMATS: [&str; 6] = ["mp3", "m4a", "opus", "flac", "wav", "original"];
 const TABS: [&str; 4] = ["all", "video", "audio", "playlists"];
+const SORTS: [&str; 4] = ["newest", "oldest", "title", "size"];
 
 /// "1080p" -> Some(1080), "best" -> None
 fn height(quality: &str) -> Option<u32> {
@@ -126,6 +128,10 @@ pub struct Lupo {
     pending: Option<dialog::Pending>,
     /// Lupo's yt-dlp copy has been installed or updated (or that failed and PATH is used)
     ytdlp_ready: bool,
+    search: Entity<InputState>,
+    /// Lowercased search text, kept in sync with `search`
+    query: String,
+    sort: &'static str,
 }
 
 impl Lupo {
@@ -133,7 +139,18 @@ impl Lupo {
         let saved = settings::load();
         let pick = |key, choices: &[&'static str], default| settings::pick(&saved, key, choices, default);
         let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default());
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("search"));
+        cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                this.query = state.read(cx).value().to_lowercase();
+                cx.notify();
+            }
+        })
+        .detach();
         let this = Self {
+            search,
+            query: String::new(),
+            sort: "newest",
             one_click: saved.get("one_click").is_some_and(|v| v == "true"),
             kind: if pick("kind", &KINDS, "video") == "audio" { Kind::Audio } else { Kind::Video },
             quality: pick("quality", &QUALITIES, "1080p"),
@@ -185,7 +202,10 @@ impl Lupo {
             2 => item.kind == Kind::Audio,
             3 => item.playlist.is_some(),
             _ => true,
-        })
+        } && (self.query.is_empty() || {
+            let title = item.job.lock().unwrap().title.to_lowercase();
+            title.contains(&self.query) || item.url.to_lowercase().contains(&self.query)
+        }))
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,8 +219,8 @@ impl Lupo {
             let job = item.job.lock().unwrap();
             let title = if job.title.is_empty() { item.url.clone() } else { job.title.clone() };
             let note = match &job.state {
-                State::Done(_) if self.settings.notify => Notification::success(title).title("downloaded"),
-                State::Failed(err) => Notification::error(err.clone()).title(title),
+                State::Done(_) if self.settings.notify => toast(Lucide::CircleCheck, |t| t.success, Some("downloaded".into()), title),
+                State::Failed(err) => toast(Lucide::CircleX, |t| t.danger, Some(title.into()), err.clone()),
                 _ => continue,
             };
             // ponytail: in-app toast only; OS notifications need the app bundle (later)
@@ -265,7 +285,7 @@ impl Lupo {
             .map(String::from)
             .collect();
         match &urls[..] {
-            [] => window.push_notification(Notification::warning("copy a video link first, then press paste link"), cx),
+            [] => window.push_notification(toast(Lucide::TriangleAlert, |t| t.warning, None, "copy a video link first, then press paste link"), cx),
             [url] if !self.one_click => self.open_dialog(url.clone(), cx),
             _ => {
                 for url in urls {
@@ -282,7 +302,7 @@ impl Lupo {
 
     /// Smart mode: read the playlist, then queue every entry with the toolbar's choices.
     fn queue_playlist(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        window.push_notification(Notification::info("reading the playlist…"), cx);
+        window.push_notification(toast(Lucide::Info, |t| t.info, None, "reading the playlist…"), cx);
         let cookies = self.settings.cookies_from;
         let fetch = cx.background_executor().spawn(async move { download::lookup(&url, cookies).map(|f| (url, f)) });
         cx.spawn_in(window, async move |this, cx| {
@@ -297,7 +317,7 @@ impl Lupo {
                         }
                     }
                     Ok((url, download::Fetched::Video(v))) => this.enqueue(url, this.kind, h, v.thumb, None),
-                    Err(err) => window.push_notification(Notification::error(err), cx),
+                    Err(err) => window.push_notification(toast(Lucide::CircleX, |t| t.danger, None, err), cx),
                 }
                 cx.notify();
             })
@@ -364,6 +384,25 @@ fn looks_like_playlist(url: &str) -> bool {
 }
 
 /// Shows the file in Finder / Explorer.
+/// A toast with its icon centered on the first line. The built-in type icons sit at a
+/// fixed offset that lands below a single line of text.
+fn toast(icon: Lucide, color: fn(&Theme) -> Hsla, title: Option<SharedString>, message: impl Into<SharedString>) -> Notification {
+    let message = message.into();
+    Notification::new().content(move |_, _, cx| {
+        let (first, rest) = match &title {
+            Some(t) => (div().font_weight(FontWeight::SEMIBOLD).child(t.clone()), Some(message.clone())),
+            None => (div().child(message.clone()), None),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .text_sm()
+            .child(div().flex().items_center().gap_2().child(Icon::new(icon).text_color(color(cx.theme()))).child(first))
+            .when_some(rest, |d, m| d.child(div().pl_6().child(m)))
+            .into_any_element()
+    })
+}
+
 fn reveal(path: &std::path::Path) {
     // Deleted since the last render: Finder would follow it into the Trash, so open the folder instead
     let path = if path.exists() { path } else { path.parent().unwrap_or(path) };
@@ -661,7 +700,17 @@ impl Lupo {
 impl Lupo {
     fn downloads_page(&self, cx: &mut Context<Self>) -> Div {
         let count = self.visible().count();
-        let ixs: Vec<usize> = self.visible().map(|(ix, _)| ix).collect();
+        let mut ixs: Vec<usize> = self.visible().map(|(ix, _)| ix).collect();
+        // Items are stored newest first
+        match self.sort {
+            "oldest" => ixs.reverse(),
+            "title" => ixs.sort_by_cached_key(|&ix| self.items[ix].job.lock().unwrap().title.to_lowercase()),
+            "size" => ixs.sort_by(|&a, &b| {
+                let size = |ix: usize| self.items[ix].job.lock().unwrap().total.unwrap_or(0.);
+                size(b).total_cmp(&size(a))
+            }),
+            _ => {}
+        }
         let rows: Vec<_> = ixs.into_iter().map(|ix| self.row(ix, &self.items[ix], cx).into_any_element()).collect();
         div()
             .size_full()
@@ -689,7 +738,17 @@ impl Lupo {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(format!("{count} item{}", if count == 1 { "" } else { "s" })),
-                    ),
+                    )
+                    .child(
+                        Input::new(&self.search)
+                            .small()
+                            .appearance(false)
+                            .cleanable(true)
+                            .prefix(Icon::new(Lucide::Search).small().text_color(cx.theme().muted_foreground))
+                            .w(px(180.))
+                            .ml_2(),
+                    )
+                    .child(picker("sort", "sort", self.sort.into(), &SORTS, self.sort, cx.entity().downgrade(), |this, v| this.sort = v, cx)),
             )
             .child(
                 div()
@@ -707,7 +766,9 @@ impl Lupo {
                             div()
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(if self.tab == 3 {
+                                .child(if !self.query.is_empty() {
+                                    "nothing matches the search"
+                                } else if self.tab == 3 {
                                     "paste a playlist link to download all of its videos"
                                 } else {
                                     "copy a link, then press paste link"
