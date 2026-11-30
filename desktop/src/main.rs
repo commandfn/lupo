@@ -34,7 +34,7 @@ use gpui_kit::{
     MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
     ObjectFit, StyledImage as _, WindowControlArea, WindowDecorations, WindowOptions, div, img,
-    black, prelude::FluentBuilder as _, px, size,
+    black, prelude::FluentBuilder as _, px, relative, size,
 };
 
 fn main() {
@@ -504,6 +504,8 @@ fn card(header: bool, icon: Option<Icon>, title: String, detail: String, trailin
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
+        // Keeps the progress line inside the rounded corners
+        .overflow_hidden()
         // Clicks don't fall through to the rows underneath
         .occlude()
         .when(header, |c| c.child(div().px_3().py_1p5().border_b_1().border_color(theme.border).text_xs().text_color(muted).child(t("tasks"))))
@@ -526,19 +528,12 @@ fn card(header: bool, icon: Option<Icon>, title: String, detail: String, trailin
                 )
                 .children(trailing),
         )
-        .children(percent.map(|p| div().px_3().pb_3().child(blocks(p, cx))))
+        // A thin line along the bottom edge fills as the work goes
+        .children(percent.map(|p| {
+            div().h(px(3.)).w_full().bg(theme.secondary).child(div().h_full().w(relative(p.clamp(0., 100.) / 100.)).bg(theme.foreground))
+        }))
 }
 
-/// A bar of blocks, like the installer's.
-fn blocks(percent: f32, cx: &App) -> Div {
-    const BLOCKS: usize = 32;
-    let filled = (percent.clamp(0., 100.) / 100. * BLOCKS as f32).round() as usize;
-    let theme = cx.theme();
-    div()
-        .flex()
-        .gap(px(2.))
-        .children((0..BLOCKS).map(|i| div().flex_1().h(px(10.)).bg(if i < filled { theme.foreground } else { theme.secondary })))
-}
 
 fn reveal(path: &std::path::Path) {
     // Deleted since the last render: Finder would follow it into the Trash, so open the folder instead
