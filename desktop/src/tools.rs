@@ -65,19 +65,29 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     cmd
 }
 
-/// yt-dlp with Lupo's ffmpeg and Deno, falling back to whatever is on PATH.
+/// The PATH yt-dlp runs with: Lupo's own, plus Homebrew's folders, which apps opened
+/// from Finder don't get.
+fn search_path() -> Vec<PathBuf> {
+    let mut path: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    path.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+    path
+}
+
+/// A program the computer already has, such as an ffmpeg the user installed.
+fn on_path(program: &str) -> Option<PathBuf> {
+    search_path().into_iter().map(|d| d.join(format!("{program}{EXE}"))).find(|p| p.is_file())
+}
+
+/// yt-dlp with Lupo's ffmpeg and Deno, falling back to the computer's own.
 pub fn ytdlp() -> Command {
-    let mut cmd = command(binary("yt-dlp", YTDLP).unwrap_or("yt-dlp".into()));
+    let mut cmd = command(binary("yt-dlp", YTDLP).or_else(|| on_path("yt-dlp")).unwrap_or("yt-dlp".into()));
     if let Some(ffmpeg) = binary("ffmpeg", &format!("ffmpeg{EXE}")) {
         cmd.arg("--ffmpeg-location").arg(ffmpeg.parent().unwrap());
     }
     if let Some(deno) = binary("deno", &format!("deno{EXE}")) {
         cmd.arg("--js-runtimes").arg(format!("deno:{}", deno.display()));
     }
-    // Apps opened from Finder get a short PATH without Homebrew
-    let mut path: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    path.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
-    cmd.env("PATH", std::env::join_paths(path).unwrap_or_default());
+    cmd.env("PATH", std::env::join_paths(search_path()).unwrap_or_default());
     cmd
 }
 
@@ -170,12 +180,14 @@ pub struct Outcome {
 /// Blocking; progress goes to `r`.
 pub fn ensure(update: bool, r: &Report) -> Outcome {
     match dir() {
-        Some(dir) => ensure_in(&dir, update, r),
+        Some(dir) => ensure_in(&dir, update, r, &on_path),
         None => Outcome { errors: vec![t("no app folder").into()], ..Default::default() },
     }
 }
 
-fn ensure_in(dir: &Path, update: bool, r: &Report) -> Outcome {
+/// `system` finds programs the computer already has; those aren't downloaded. A system yt-dlp
+/// only counts while it is the newest release, since an old one is what breaks YouTube.
+fn ensure_in(dir: &Path, update: bool, r: &Report, system: &dyn Fn(&str) -> Option<PathBuf>) -> Outcome {
     let mut out = Outcome::default();
     // What needs downloading, as two steps on the tasks card: yt-dlp with the Deno it uses, then ffmpeg
     let mut steps: [Vec<_>; 2] = Default::default();
@@ -185,6 +197,15 @@ fn ensure_in(dir: &Path, update: bool, r: &Report) -> Outcome {
         let newer = if installed && update && tool == "yt-dlp" { newer_ytdlp(dir) } else { None };
         if installed && newer.is_none() {
             continue;
+        }
+        if !installed {
+            let names: Vec<&str> = if tool == "yt-dlp" { vec!["yt-dlp"] } else { files.iter().map(|f| f.strip_suffix(EXE).unwrap_or(f)).collect() };
+            let found: Option<Vec<PathBuf>> = names.iter().map(|n| system(n)).collect();
+            if let Some(found) = found {
+                if tool != "yt-dlp" || !update || latest_ytdlp().is_none_or(|latest| version(&found[0]).as_deref() == Some(latest.as_str())) {
+                    continue;
+                }
+            }
         }
         steps[usize::from(tool == "ffmpeg")].push((tool, files, urls, newer));
     }
@@ -226,9 +247,13 @@ impl Step<'_> {
 }
 
 /// The latest release's version, when it isn't the installed one.
+fn version(program: &Path) -> Option<String> {
+    let out = command(program).arg("--version").output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 fn newer_ytdlp(dir: &Path) -> Option<String> {
-    let current = command(find(&dir.join("yt-dlp"), YTDLP)?).arg("--version").output().ok()?;
-    let current = String::from_utf8_lossy(&current.stdout).trim().to_string();
+    let current = version(&find(&dir.join("yt-dlp"), YTDLP)?)?;
     let latest = latest_ytdlp()?;
     (latest != current).then_some(latest)
 }
@@ -552,6 +577,20 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Programs the computer already has are used, not downloaded again.
+    #[test]
+    fn skips_what_the_computer_has() {
+        let dir = std::env::temp_dir().join("lupo-skip-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let r = Report::default();
+        // No network needed: nothing is missing
+        assert_eq!(ensure_in(&dir, false, &r, &|n| Some(PathBuf::from(n))), Outcome::default());
+        assert!(r.lock().unwrap().is_none(), "no setup card");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A download that fails leaves no .part folder or half-downloaded archive behind.
     #[test]
     fn failed_install_leaves_nothing() {
@@ -590,7 +629,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let r = Report::default();
-        let out = ensure_in(&dir, false, &r);
+        let out = ensure_in(&dir, false, &r, &|_| None);
         assert_eq!(out, Outcome { installed: vec!["yt-dlp", "deno", "ffmpeg"], ..Default::default() });
         // Only the three tool folders: no archives, no .part folders
         let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
@@ -633,13 +672,13 @@ mod tests {
         assert_eq!(version(&dir), "2026.10.21");
 
         let latest = latest_ytdlp().unwrap();
-        let out = ensure_in(&dir, true, &r);
+        let out = ensure_in(&dir, true, &r, &|_| None);
         assert_eq!(out, Outcome { updated_to: Some(latest.clone()), ..Default::default() });
         assert_eq!(version(&dir), latest);
         let status = r.lock().unwrap().clone().unwrap();
         assert_eq!((status.title, status.text.as_str(), status.percent), ("updating dependencies", "installing dependencies", 100.));
         // Already current: no download
-        assert_eq!(ensure_in(&dir, true, &r), Outcome::default());
+        assert_eq!(ensure_in(&dir, true, &r, &|_| None), Outcome::default());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -516,7 +516,8 @@ fn card(header: bool, icon: Option<Icon>, title: String, detail: String, trailin
                 .gap_3()
                 .px_3()
                 .py_2p5()
-                .children(icon.map(|icon| div().pt_0p5().child(icon)))
+                // As tall as the title's line, so the icon sits centered on it
+                .children(icon.map(|icon| div().h_5().flex().items_center().child(icon)))
                 .child(
                     div()
                         .flex_1()
@@ -923,7 +924,7 @@ impl Lupo {
             .collect();
         let progress = status.map(|s| {
             let percent = div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{:.0}%", s.percent));
-            let icon = Icon::new(Lucide::Settings).text_color(cx.theme().muted_foreground);
+            let icon = Icon::new(Lucide::Download).text_color(cx.theme().muted_foreground);
             card(true, Some(icon), t(s.title).to_string(), s.text, Some(percent.into_any_element()), Some(s.percent), cx)
         });
         Some(
