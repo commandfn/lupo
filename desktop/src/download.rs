@@ -783,7 +783,9 @@ mod properties {
         cases(300, |rng| {
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
-            let stem: String = rng.string(12).chars().filter(|c| !matches!(c, '/' | '\\' | '\0')).collect();
+            // Only characters every system allows in a file name, which is all yt-dlp writes
+            let file_safe = |s: String| s.chars().filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c)).collect::<String>();
+            let stem = file_safe(rng.string(12));
             let stem = if stem.trim_matches('.').is_empty() { "x".to_string() } else { stem };
             let ext = *rng.pick(&["mp4", "webm", "mkv", "m4a"]);
             let ours = [
@@ -792,7 +794,7 @@ mod properties {
                 format!("{stem}.f{}.{ext}.part-Frag{}", rng.below(400), rng.below(9)),
                 format!("{stem}.f{}.m4a", rng.below(400)),
             ];
-            let other_stem = format!("{stem}.{}", rng.string(6).replace(['/', '\\', '\0'], "_"));
+            let other_stem = format!("{stem}.{}", file_safe(rng.string(6)));
             let keep = [
                 format!("{stem}.{ext}"),
                 format!("{other_stem}.{ext}.part"),
@@ -800,7 +802,7 @@ mod properties {
                 format!("{stem}.{ext}.part.mine"),
             ];
             for name in ours.iter().chain(&keep) {
-                let _ = fs::write(root.join(name), "");
+                fs::write(root.join(name), "").unwrap_or_else(|e| panic!("can't create {name:?}: {e}"));
             }
             remove_partials(&root.join(format!("{stem}.{ext}")));
             for name in &ours {
