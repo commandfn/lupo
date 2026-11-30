@@ -795,7 +795,7 @@ impl Lupo {
         let toolbar = (self.page == Page::Downloads).then(|| self.toolbar(cx));
         let theme = cx.theme();
         // A child icon instead of .icon(), so the icon keeps its own size
-        let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().w(px(40.)).h(px(32.)).child(Icon::new(icon).with_size(px(16.)));
+        let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().w(px(32.)).h(px(28.)).child(Icon::new(icon).with_size(px(14.)));
         div()
             .h(px(48.))
             .flex_shrink_0()
