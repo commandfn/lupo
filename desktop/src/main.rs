@@ -478,11 +478,11 @@ impl Lupo {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("paste")
-                    .primary()
+                    .outline()
                     .small()
-                    .icon(Lucide::Plus)
+                    .icon(Lucide::ClipboardPaste)
                     .label("paste link")
-                    .mr_1()
+                    .mr_2()
                     .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             )
             .child(
