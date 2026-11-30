@@ -479,9 +479,9 @@ impl Lupo {
             .child(
                 Button::new("paste")
                     .outline()
-                    .small()
                     .icon(Lucide::ClipboardPaste)
                     .label("paste link")
+                    .w(px(140.))
                     .mr_2()
                     .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             )
