@@ -1649,7 +1649,7 @@ quality comes first: if you pick 4k and h264, you get 4k in another codec. if a 
               <label><input type="radio" name="container" value="webm"><span>webm</span></label>
               <label><input type="radio" name="container" value="mkv"><span>mkv</span></label>
             </div>
-            <p class="setting-hint">auto picks mp4 for h264 and h265, and webm for av1 and vp9. ffmpeg uses this when it joins separate video and audio streams, which is how youtube delivers them. if the streams don't fit the container, mkv is used instead.</p>
+            <p class="setting-hint">auto picks mp4 for h264 and h265, and webm for av1 and vp9. used when joining separate video and audio streams, which is how youtube delivers them. if the streams don't fit the container, mkv is used instead.</p>
           </fieldset>
 
           <fieldset class="setting">
@@ -1687,7 +1687,7 @@ quality comes first: if you pick 4k and h264, you get 4k in another codec. if a 
             </div>
             <p class="setting-hint">youtube only, for video and audio. finds paid promotions, self-promotion and subscribe reminders in the community sponsorblock list.
 mark as chapters: adds them as chapters you can skip.
-remove: ffmpeg cuts them out.
+remove: they are cut out.
 the video id is sent to sponsor.ajay.app to look them up.</p>
           </fieldset>
         </section>
@@ -1717,7 +1717,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
               <label><input type="radio" name="audio_bitrate" value="128"><span>128kbps</span></label>
               <label><input type="radio" name="audio_bitrate" value="96"><span>96kbps</span></label>
             </div>
-            <p class="setting-hint">used when ffmpeg converts to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have. off for flac, wav and original.</p>
+            <p class="setting-hint">used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have. off for flac, wav and original.</p>
           </fieldset>
 
           <fieldset class="setting" id="loudnessField">
@@ -1726,7 +1726,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
               <span>even out loudness</span>
               <input type="checkbox" class="switch" role="switch" name="loudnorm">
             </label>
-            <p class="setting-hint">ffmpeg brings every track to the same loudness as streaming apps (-14 LUFS), so quiet and loud songs play at a similar volume. off for original, which isn't re-encoded.</p>
+            <p class="setting-hint">brings every track to the same loudness as streaming apps (-14 LUFS), so quiet and loud songs play at a similar volume. off for original, which isn't re-encoded.</p>
           </fieldset>
         </section>
 
@@ -2078,6 +2078,8 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       if (err.includes('geo')) return 'Video not available in your region';
       if (err.includes('timed out') || err.includes('Timed out')) return 'Request timed out. Try again.';
       if (err.includes('network') || err.includes('Network')) return 'Network error. Check your connection.';
+      // Messages naming the programs underneath ("report this to yt-dlp") only confuse people
+      if (/yt-dlp|ffmpeg|ffprobe|deno/i.test(err)) return 'Download failed';
       return err.length > 80 ? err.slice(0, 80) + '...' : err;
     }
 
