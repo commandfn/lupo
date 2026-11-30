@@ -275,18 +275,18 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: desktop/CHANGELOG.md, sparse-checkout-cone-mode: false }
+        with:
+          sparse-checkout: |
+            desktop/CHANGELOG.md
+            desktop/packaging/notes.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           pattern: pkg-*
           merge-multiple: true
-      # The release page shows this version's section of desktop/CHANGELOG.md, nothing else
+      # This version's section of desktop/CHANGELOG.md, with a title and labels; fails if missing
       - name: Release notes
-        run: |
-          awk -v v="## ${GITHUB_REF_NAME#desktop-v}" '$0 == v {on = 1; next} /^## / {on = 0} on' desktop/CHANGELOG.md > notes.md
-          test -s notes.md || { echo "desktop/CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
-          # Every release ends with this line
-          echo "[-] Removed Herobrine" >> notes.md
+        run: sh desktop/packaging/notes.sh "${GITHUB_REF_NAME#desktop-v}" > notes.md
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

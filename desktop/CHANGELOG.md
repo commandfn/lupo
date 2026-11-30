@@ -1,14 +1,25 @@
 ## 0.1.1
 
-[+] Lupo updates itself: a new version downloads on start and Lupo reopens
-[+] Seven languages: English, Español, Tiếng Việt, 日本語, Deutsch, 中文, Русский (Settings → General)
-[+] First start shows its setup in two numbered steps with a progress line
-[\~] Every notification looks the same, and download progress is a thin line under each task
-[\~] Settings split evenly into two columns, with the version in the footer
+[+] Updates itself: downloads a new version on start and reopens
+[+] 7 languages: English, Español, Tiếng Việt, 日本語, Deutsch, 中文, Русский
+[+] First start shows its setup in two steps with a progress line
+[\~] One look for every notification
+[\~] Download progress is a thin line under each task
+[\~] Settings in two even columns, version in the footer
 [\~] Clearer error messages
 [\~] Security fixes
 [-] Removed program names from messages and settings
 
 ## 0.1.0
 
-[+] First release: paste links, pick a quality, download video or audio
+[+] Desktop app of the website lupo-downloader.onrender.com
+[+] Runs on your computer, so YouTube doesn't block it like the website
+[+] Paste a link, pick video or audio, a quality and a folder
+[+] Playlists up to 300 videos: tick the ones you want, or all
+[+] Video as MP4, MKV, WebM or MOV
+[+] Audio as MP3, M4A, Opus, FLAC or WAV
+[+] Several downloads at once: pause, resume, stop and retry
+[+] Download list with search, sort and show in folder
+[+] Settings: codec, subtitles, SponsorBlock, file names, speed limit
+[+] Light and dark themes
+[+] One-command install for macOS, Linux and Windows
