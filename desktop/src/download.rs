@@ -10,6 +10,7 @@ use std::{
 };
 
 use crate::settings::{Settings, subtitle_code};
+use crate::tools::ytdlp;
 
 const SPONSOR_CATEGORIES: &str = "sponsor,selfpromo,interaction";
 // Single-pass EBU R128 loudness to streaming level (-14 LUFS)
@@ -130,52 +131,7 @@ pub struct Progress {
 pub type Shared = Arc<Mutex<Progress>>;
 pub type Handle = Arc<Mutex<Option<Child>>>;
 
-/// Lupo's own copy of yt-dlp. YouTube changes often break older versions (HTTP 403),
-/// so it is kept current instead of relying on whatever is on PATH.
-fn managed() -> Option<PathBuf> {
-    Some(crate::settings::app_dir()?.join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" }))
-}
-
-const RELEASE: &str = if cfg!(windows) {
-    "yt-dlp.exe"
-} else if cfg!(target_os = "macos") {
-    "yt-dlp_macos"
-} else {
-    "yt-dlp_linux"
-};
-
-/// Downloads yt-dlp's standalone build on first run, updates it on later runs. Blocking.
-pub fn ensure_ytdlp() -> Result<(), String> {
-    let path = managed().ok_or("no app folder")?;
-    if path.exists() {
-        Command::new(&path).arg("-U").output().map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let part = path.with_extension("part");
-    let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{RELEASE}");
-    // ponytail: curl ships with macOS and Windows 10+; swap for an HTTP crate if that ever bites
-    let ok = Command::new("curl").args(["-fsSL", "-o"]).arg(&part).arg(url).status().is_ok_and(|s| s.success());
-    if !ok {
-        return Err("couldn't download yt-dlp".into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(part, path).map_err(|e| e.to_string())
-}
-
-fn ytdlp() -> Command {
-    let mut cmd = Command::new(managed().filter(|p| p.exists()).unwrap_or("yt-dlp".into()));
-    // Apps opened from Finder get a short PATH without Homebrew, where yt-dlp and ffmpeg live
-    let path = std::env::var("PATH").unwrap_or_default();
-    cmd.env("PATH", format!("{path}:/opt/homebrew/bin:/usr/local/bin"));
-    cmd
-}
-
-const MISSING: &str = "yt-dlp isn't installed. install it with: brew install yt-dlp ffmpeg";
+const MISSING: &str = "couldn't run yt-dlp. check your internet connection and restart lupo";
 
 /// Starts yt-dlp on a thread and keeps `shared` up to date. Kill the handle's child to stop it.
 pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
@@ -286,8 +242,7 @@ pub fn thumbnail(id: &str, url: &str) -> Option<PathBuf> {
     }
     std::fs::create_dir_all(&dir).ok()?;
     let part = path.with_extension("part");
-    let ok = Command::new("curl").args(["-fsSL", "--max-time", "15", "-o"]).arg(&part).arg(url).status().is_ok_and(|s| s.success());
-    (ok && std::fs::rename(&part, &path).is_ok()).then_some(path)
+    (crate::tools::fetch(url, &part) && std::fs::rename(&part, &path).is_ok()).then_some(path)
 }
 
 pub struct Info {
@@ -299,10 +254,30 @@ pub struct Info {
     pub qualities: Vec<(u32, Option<f64>, Option<f64>)>,
 }
 
-/// Title and the available video heights, for the download dialog.
-pub fn info(url: &str, cookies_from: &str) -> Result<Info, String> {
+pub struct Entry {
+    pub url: String,
+    pub title: String,
+    pub seconds: Option<f64>,
+}
+
+pub struct Playlist {
+    pub title: String,
+    pub uploader: String,
+    pub entries: Vec<Entry>,
+}
+
+pub enum Fetched {
+    Video(Info),
+    Playlist(Playlist),
+}
+
+// ponytail: first 300 entries only; page through with --playlist-items if people need more
+const PLAYLIST_LIMIT: &str = "1:300";
+
+/// What a link points to: one video (with its qualities) or a playlist (with its entries).
+pub fn lookup(url: &str, cookies_from: &str) -> Result<Fetched, String> {
     let mut cmd = ytdlp();
-    cmd.args(["-J", "--no-playlist"]);
+    cmd.args(["-J", "--flat-playlist", "--playlist-items", PLAYLIST_LIMIT]);
     if cookies_from != "none" {
         cmd.args(["--cookies-from-browser", cookies_from]);
     }
@@ -310,12 +285,36 @@ pub fn info(url: &str, cookies_from: &str) -> Result<Info, String> {
     if !out.status.success() {
         return Err(friendly(&String::from_utf8_lossy(&out.stderr)));
     }
-    // Some extractors print several objects; the first is the video
+    // Some extractors print several objects; the first is the one asked for
     let first = out.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
     let j: serde_json::Value = serde_json::from_slice(first).map_err(|e| e.to_string())?;
+    if j["_type"] == "playlist" {
+        return Ok(Fetched::Playlist(parse_playlist(&j)));
+    }
     let mut info = parse_info(&j);
     info.thumb = thumbnail(j["id"].as_str().unwrap_or_default(), j["thumbnail"].as_str().unwrap_or_default());
-    Ok(info)
+    Ok(Fetched::Video(info))
+}
+
+fn parse_playlist(j: &serde_json::Value) -> Playlist {
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let entries = j["entries"].as_array().map(Vec::as_slice).unwrap_or_default();
+    Playlist {
+        title: text(&j["title"]),
+        uploader: text(&j["uploader"]),
+        entries: entries
+            .iter()
+            .filter_map(|e| {
+                // Channel pages list their tabs (videos, shorts) as nested playlists; those can't be downloaded one by one
+                let url = e["url"].as_str().or(e["webpage_url"].as_str())?;
+                (url.starts_with("http") && e["_type"] != "playlist").then(|| Entry {
+                    url: url.into(),
+                    title: e["title"].as_str().map_or_else(|| url.into(), String::from),
+                    seconds: e["duration"].as_f64(),
+                })
+            })
+            .collect(),
+    }
 }
 
 fn parse_info(j: &serde_json::Value) -> Info {
@@ -402,6 +401,20 @@ mod tests {
         let q = parse_info(&j).qualities;
         assert_eq!(q, vec![(1080, None, None), (720, Some(30.), Some(210.))]);
     }
+
+    #[test]
+    fn playlist() {
+        let j = serde_json::json!({"_type": "playlist", "title": "mix", "entries": [
+            {"url": "https://youtu.be/a", "title": "one", "duration": 61},
+            {"url": "https://youtube.com/@x/shorts", "_type": "playlist"},
+            {"url": "--exec=evil"},
+            {"webpage_url": "https://youtu.be/b"},
+        ]});
+        let p = parse_playlist(&j);
+        assert_eq!(p.title, "mix");
+        let urls: Vec<_> = p.entries.iter().map(|e| (e.url.as_str(), e.title.as_str())).collect();
+        assert_eq!(urls, [("https://youtu.be/a", "one"), ("https://youtu.be/b", "https://youtu.be/b")]);
+    }
 }
 
 /// Real network download: `cargo test -- --ignored`
@@ -409,7 +422,7 @@ mod tests {
 #[test]
 #[ignore]
 fn real_download() {
-    ensure_ytdlp().unwrap();
+    assert_eq!(crate::tools::ensure(), Vec::<String>::new());
     let dir = std::env::temp_dir().join("lupo-test");
     std::fs::remove_dir_all(&dir).ok(); // an existing file is skipped without progress
     std::fs::create_dir_all(&dir).unwrap();
@@ -434,8 +447,10 @@ fn real_download() {
             }
         }
     }
-    let info = info("https://www.youtube.com/watch?v=jNQXAC9IVRw", "none").unwrap();
+    let Ok(Fetched::Video(info)) = lookup("https://www.youtube.com/watch?v=jNQXAC9IVRw", "none") else { panic!("not a video") };
     assert!(info.qualities.iter().any(|q| q.0 == 240), "{:?}", info.qualities);
     assert!(info.thumb.is_some_and(|p| p.metadata().unwrap().len() > 1000));
+    let Ok(Fetched::Playlist(list)) = lookup("https://www.youtube.com/@jawed/videos", "none") else { panic!("not a playlist") };
+    assert!(list.entries.iter().any(|e| e.title == "Me at the zoo" && e.url.starts_with("https://")));
     assert!(thumbnail("../../etc", "file:///etc/passwd").is_none());
 }

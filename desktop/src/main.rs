@@ -13,6 +13,7 @@ use std::{borrow::Cow, path::PathBuf, process::Command, time::Duration};
 mod dialog;
 mod download;
 mod settings;
+mod tools;
 
 use download::{Handle, Shared, State};
 use gpui_kit::{
@@ -95,6 +96,8 @@ struct Item {
     /// "1080p", "best", "192 kbps"... shown in the row
     quality: String,
     ext: &'static str,
+    /// Name of the playlist this came from
+    playlist: Option<SharedString>,
     args: Vec<String>,
     job: Shared,
     child: Option<Handle>,
@@ -145,13 +148,13 @@ impl Lupo {
             pending: None,
             ytdlp_ready: false,
         };
-        let update = cx.background_executor().spawn(async { download::ensure_ytdlp() });
+        let update = cx.background_executor().spawn(async { tools::ensure() });
         cx.spawn(async move |this, cx| {
             let result = update.await;
             this.update(cx, |this, cx| {
                 this.ytdlp_ready = true;
-                if let Err(err) = result {
-                    eprintln!("yt-dlp update: {err}");
+                for err in result {
+                    eprintln!("tools: {err}");
                 }
                 this.pump();
                 cx.notify();
@@ -180,7 +183,7 @@ impl Lupo {
         self.items.iter().enumerate().filter(move |(_, item)| match self.tab {
             1 => item.kind == Kind::Video,
             2 => item.kind == Kind::Audio,
-            3 => false,
+            3 => item.playlist.is_some(),
             _ => true,
         })
     }
@@ -225,7 +228,7 @@ impl Lupo {
         }
     }
 
-    fn enqueue(&mut self, url: String, kind: Kind, height: Option<u32>, thumb: Option<PathBuf>) {
+    fn enqueue(&mut self, url: String, kind: Kind, height: Option<u32>, thumb: Option<PathBuf>, playlist: Option<SharedString>) {
         let job = Shared::default();
         job.lock().unwrap().thumb = thumb;
         let audio = kind == Kind::Audio;
@@ -241,6 +244,7 @@ impl Lupo {
                     (false, None) => "best".into(),
                 },
                 ext: format,
+                playlist,
                 args: download::args(&req, &self.settings),
                 url,
                 kind,
@@ -265,11 +269,41 @@ impl Lupo {
             [url] if !self.one_click => self.open_dialog(url.clone(), cx),
             _ => {
                 for url in urls {
-                    self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video), None);
+                    if looks_like_playlist(&url) {
+                        self.queue_playlist(url, window, cx);
+                    } else {
+                        self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video), None, None);
+                    }
                 }
             }
         }
         cx.notify();
+    }
+
+    /// Smart mode: read the playlist, then queue every entry with the toolbar's choices.
+    fn queue_playlist(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        window.push_notification(Notification::info("reading the playlist…"), cx);
+        let cookies = self.settings.cookies_from;
+        let fetch = cx.background_executor().spawn(async move { download::lookup(&url, cookies).map(|f| (url, f)) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = fetch.await;
+            this.update_in(cx, |this, window, cx| {
+                let h = height(this.quality).filter(|_| this.kind == Kind::Video);
+                match result {
+                    Ok((_, download::Fetched::Playlist(list))) => {
+                        let name: SharedString = list.title.into();
+                        for entry in list.entries.into_iter().rev() {
+                            this.enqueue(entry.url, this.kind, h, None, Some(name.clone()));
+                        }
+                    }
+                    Ok((url, download::Fetched::Video(v))) => this.enqueue(url, this.kind, h, v.thumb, None),
+                    Err(err) => window.push_notification(Notification::error(err), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
@@ -322,6 +356,11 @@ pub(crate) fn thumb_box(thumb: Option<PathBuf>, kind: Kind, width: f32, cx: &App
                 Kind::Audio => Lucide::Music,
             })),
         })
+}
+
+/// Playlist, album or channel links, read before downloading in smart mode.
+fn looks_like_playlist(url: &str) -> bool {
+    ["list=", "/playlist", "/sets/", "/album/", "/@", "/channel/", "/c/", "/user/"].iter().any(|p| url.contains(p))
 }
 
 /// Shows the file in Finder / Explorer.
@@ -501,15 +540,17 @@ impl Lupo {
                     },
                     cx,
                 ))
-                .child(
-                    Button::new("save-to")
-                        .ghost()
-                        .small()
-                        .child(div().text_color(cx.theme().muted_foreground).child("save to"))
-                        .child(div().child(self.folder_name()))
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
-                )
             })
+            .child(
+                Button::new("save-to")
+                    .ghost()
+                    .small()
+                    .icon(Lucide::Folder)
+                    .child(div().text_color(cx.theme().muted_foreground).child("save to"))
+                    .child(div().child(self.folder_name()))
+                    .tooltip(self.save_to.display().to_string())
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+            )
     }
 
     fn row(&self, ix: usize, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
@@ -517,7 +558,7 @@ impl Lupo {
         let job = item.job.lock().unwrap();
         let title = if job.title.is_empty() { item.url.clone() } else { job.title.clone() };
         let (meta, failed) = match &job.state {
-            State::Queued if !self.ytdlp_ready => ("updating yt-dlp…".to_string(), false),
+            State::Queued if !self.ytdlp_ready => ("getting yt-dlp and ffmpeg ready (first start takes a minute)…".to_string(), false),
             State::Queued => ("waiting for a free slot".to_string(), false),
             State::Running if job.total.is_none() && job.done == 0. => ("starting…".into(), false),
             State::Running => {
@@ -548,6 +589,10 @@ impl Lupo {
         let done_file = match &job.state {
             State::Done(path) => Some(path.clone()),
             _ => None,
+        };
+        let meta = match (&item.playlist, failed) {
+            (Some(name), false) => format!("{meta} · {name}"),
+            _ => meta,
         };
         let busy = matches!(job.state, State::Queued | State::Running);
         let thumb = job.thumb.clone();
@@ -669,7 +714,7 @@ impl Lupo {
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if self.tab == 3 {
-                                    "playlists are coming soon"
+                                    "paste a playlist link to download all of its videos"
                                 } else {
                                     "copy a link, then press paste link"
                                 }),
