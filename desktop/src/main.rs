@@ -6,8 +6,10 @@ use gpui_kit::component::{
     switch::Switch,
     tab::{Tab, TabBar},
 };
+use std::borrow::Cow;
+
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Div, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Bounds, FontWeight, Context, Div, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     TitlebarOptions, WeakEntity, Window,
     WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
@@ -18,7 +20,17 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.text_system()
+                .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())
+                .expect("bundled fonts load");
             Theme::sync_system_appearance(None, cx);
+            let theme = Theme::global_mut(cx);
+            theme.font_family = "IBM Plex Mono".into();
+            theme.mono_font_family = "IBM Plex Mono".into();
+            theme.font_size = px(13.);
+            theme.radius = px(4.);
+            theme.radius_lg = px(6.);
+            theme.shadow = false;
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -35,6 +47,12 @@ fn main() {
                 .expect("failed to open window");
         });
 }
+
+const FONTS: [&[u8]; 3] = [
+    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-SemiBold.ttf"),
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -194,7 +212,8 @@ impl Lupo {
             .items_center()
             .gap_2()
             .px_4()
-            .py_3()
+            .py_2p5()
+            .bg(cx.theme().secondary)
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
@@ -202,7 +221,7 @@ impl Lupo {
                     .primary()
                     .icon(IconName::Plus)
                     .label("paste link")
-                    .w(px(160.)),
+                    .w(px(148.)),
             )
             .child(
                 Switch::new("one-click")
@@ -277,17 +296,20 @@ impl Lupo {
             .items_center()
             .gap_3()
             .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(theme.secondary)
-            .hover(|s| s.bg(theme.secondary_hover))
+            .py_2p5()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .hover(|s| s.bg(theme.secondary))
             .child(
                 div()
-                    .w(px(88.))
-                    .h(px(50.))
+                    .w(px(96.))
+                    .h(px(54.))
                     .flex_shrink_0()
-                    .rounded_sm()
-                    .bg(theme.muted)
+                    .rounded(theme.radius)
+                    .bg(theme.secondary)
+                    .border_1()
+                    .border_color(theme.border)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -304,7 +326,13 @@ impl Lupo {
                     .gap_1()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_sm().truncate().child(item.title.clone()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(item.title.clone()),
+                    )
                     .child(
                         div()
                             .text_xs()
