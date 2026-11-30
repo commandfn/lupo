@@ -83,7 +83,7 @@ const TEXT: &[[&str; 7]] = &[
     ["stopped", "detenido", "đã dừng", "停止しました", "Angehalten", "已停止", "остановлено"],
     ["paused", "en pausa", "đã tạm dừng", "一時停止中", "Pausiert", "已暂停", "на паузе"],
     ["stop", "detener", "dừng", "停止", "Stopp", "停止", "стоп"],
-    ["open folder", "abrir carpeta", "mở thư mục", "フォルダを開く", "Ordner öffnen", "打开文件夹", "открыть папку"],
+    ["open", "abrir", "mở", "開く", "Öffnen", "打开", "открыть"],
     ["try again", "reintentar", "thử lại", "再試行", "Erneut", "重试", "повторить"],
     ["resume", "reanudar", "tiếp tục", "再開", "Fortsetzen", "继续", "продолжить"],
     ["pause", "pausar", "tạm dừng", "一時停止", "Pause", "暂停", "пауза"],

@@ -1,3 +1,11 @@
+## 0.1.3
+
+[+] Cmd+V (Ctrl+V on Windows and Linux) pastes links, like paste link
+[+] Paste many links at once, split by spaces, lines or commas
+[\~] A finished download's button opens the video or song
+[\~] "show in folder" moved to the ⋮ menu
+[\~] The same link pasted twice downloads once
+
 ## 0.1.2
 
 [+] Uninstaller for macOS, Linux and Windows that leaves nothing behind

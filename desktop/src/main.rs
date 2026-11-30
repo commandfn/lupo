@@ -29,8 +29,10 @@ mod update;
 
 use download::{Handle, Shared, State};
 use i18n::{t, tf};
+
+gpui_kit::actions!(lupo, [PasteLink]);
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyBinding, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
     ObjectFit, StyledImage as _, WindowControlArea, WindowDecorations, WindowOptions, div, img,
@@ -52,6 +54,8 @@ fn main() {
                 .expect("bundled fonts load");
             Theme::sync_system_appearance(None, cx);
             settings::style_theme(cx);
+            // Cmd/Ctrl+V anywhere but a text field does what "paste link" does
+            cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, PasteLink, Some("Lupo"))]);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -114,6 +118,15 @@ const SORTS: [&str; 4] = ["newest", "oldest", "title", "size"];
 pub(crate) fn translated_choices() -> Vec<&'static str> {
     let labels = ["download", "quality", "format", "sort", "best", "original", "setting up lupo", "updating lupo", "updating dependencies"];
     KINDS.into_iter().chain(TABS).chain(SORTS).chain(labels).collect()
+}
+
+#[test]
+fn reads_links_like_the_website() {
+    let text = "https://a.com/1, https://b.com/2\nhttp://c.com\thttps://a.com/1 not-a-link ftp://d.com";
+    assert_eq!(links(text), ["https://a.com/1", "https://b.com/2", "http://c.com"]);
+    let many: String = (0..60).map(|i| format!("https://e.com/{i} ")).collect();
+    assert_eq!(links(&many).len(), 50);
+    assert!(links("nothing here").is_empty());
 }
 
 /// "1080p" -> Some(1080), "best" -> None
@@ -185,6 +198,8 @@ pub struct Lupo {
     notes: Vec<Note>,
     next_id: u64,
     search: Entity<InputState>,
+    /// Focused at start so Cmd/Ctrl+V reaches `PasteLink`; clicking the window takes it back from the search box
+    focus: FocusHandle,
     /// Lowercased search text, kept in sync with `search`
     query: String,
     sort: &'static str,
@@ -208,7 +223,10 @@ impl Lupo {
             }
         })
         .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let this = Self {
+            focus,
             setup: tools::Report::default(),
             notes: Vec::new(),
             next_id: 0,
@@ -387,11 +405,7 @@ impl Lupo {
     /// Smart mode on: download right away with the toolbar choices. Off: open the dialog first.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
-        let urls: Vec<String> = text
-            .split_whitespace()
-            .filter(|w| w.starts_with("https://") || w.starts_with("http://"))
-            .map(String::from)
-            .collect();
+        let urls = links(&text);
         match &urls[..] {
             [] => self.notify(false, Mark::Warning, t("no link copied"), t("copy a video link first, then press paste link")),
             [url] if !self.one_click => self.open_dialog(url.clone(), cx),
@@ -487,11 +501,22 @@ pub(crate) fn thumb_box(thumb: Option<PathBuf>, kind: Kind, width: f32, cx: &App
 }
 
 /// Playlist, album or channel links, read before downloading in smart mode.
+/// The links in pasted text, as the website reads them: split on spaces, new lines and commas,
+/// each one once, at most 50.
+fn links(text: &str) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for w in text.split(|c: char| c.is_whitespace() || c == ',') {
+        if (w.starts_with("https://") || w.starts_with("http://")) && !urls.iter().any(|u| u == w) && urls.len() < 50 {
+            urls.push(w.to_string());
+        }
+    }
+    urls
+}
+
 fn looks_like_playlist(url: &str) -> bool {
     ["list=", "/playlist", "/sets/", "/album/", "/@", "/channel/", "/c/", "/user/"].iter().any(|p| url.contains(p))
 }
 
-/// Shows the file in Finder / Explorer.
 /// The one card style, for the setup progress and every notification.
 fn card(header: bool, icon: Option<Icon>, title: String, detail: String, trailing: Option<AnyElement>, percent: Option<f32>, cx: &App) -> Div {
     let theme = cx.theme();
@@ -536,6 +561,17 @@ fn card(header: bool, icon: Option<Icon>, title: String, detail: String, trailin
 }
 
 
+/// Plays the video or song in the computer's own player.
+fn open(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(path).spawn();
+    #[cfg(windows)]
+    let _ = Command::new("explorer").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = Command::new("xdg-open").arg(path).spawn();
+}
+
+/// Shows the file in Finder / Explorer.
 fn reveal(path: &std::path::Path) {
     // Deleted since the last render: Finder would follow it into the Trash, so open the folder instead
     let path = if path.exists() { path } else { path.parent().unwrap_or(path) };
@@ -780,6 +816,7 @@ impl Lupo {
             ("pause", Lucide::CirclePause, running),
             ("resume", Lucide::Play, paused || matches!(job.state, State::Stopped)),
             ("stop and save", Lucide::Save, running && job.live && cfg!(unix)),
+            ("show in folder", Lucide::FolderOpen, done_file.is_some()),
         ];
         let thumb = job.thumb.clone();
         drop(job);
@@ -792,12 +829,12 @@ impl Lupo {
                 },
             ))
         } else if let Some(path) = done_file.clone() {
-            Button::new(("show", ix))
+            Button::new(("open", ix))
                 .outline()
-                .icon(Lucide::FolderOpen)
-                .label(t("open folder"))
+                .icon(Lucide::Play)
+                .label(t("open"))
                 .min_w(px(140.))
-                .on_click(move |_, _, _| reveal(&path))
+                .on_click(move |_, _, _| open(&path))
         } else {
             Button::new(("retry", ix))
                 .outline()
@@ -965,6 +1002,12 @@ impl Lupo {
         let item = &mut self.items[ix];
         match (action, &item.child) {
             ("resume", _) => return self.restart(ix),
+            ("show in folder", _) => {
+                if let State::Done(path) = &item.job.lock().unwrap().state {
+                    reveal(path);
+                }
+                return;
+            }
             ("remove from list", child) => {
                 if let Some(child) = child {
                     download::stop(child, &item.job);
@@ -1140,6 +1183,14 @@ impl Render for Lupo {
         let dialog = self.pending.is_some().then(|| self.dialog(cx));
         let cards = self.cards(cx);
         div()
+            .track_focus(&self.focus)
+            .key_context("Lupo")
+            .on_action(cx.listener(|this, _: &PasteLink, window, cx| {
+                // Not over the settings page or an open dialog
+                if matches!(this.page, Page::Downloads) && this.pending.is_none() {
+                    this.paste(window, cx);
+                }
+            }))
             .size_full()
             .relative()
             .flex()
