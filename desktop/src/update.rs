@@ -144,21 +144,24 @@ fn install(url: &str, target: Target, version: &str, r: &Report) -> Result<Targe
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(err)?;
     let result = (|| {
+        // Two steps on one bar: the download fills the first half, checking the files the rest
         let title = "updating lupo";
         let name = format!("lupo {version}");
-        let what = tf("downloading {}", &[&name]);
+        let what = format!("{} (1/2)", tf("downloading {}", &[&name]));
+        let check = format!("{} (2/2)", t("checking files"));
         let archive = work.join("download");
         tools::report(r, title, &what, 0.);
-        if !tools::fetch_with_progress(url, &archive, |p| tools::report(r, title, &what, p)) {
+        if !tools::fetch_with_progress(url, &archive, |p| tools::report(r, title, &what, p / 2.)) {
             return Err(tf("couldn't download {}", &[&name]));
         }
-        tools::report(r, title, t("installing"), 100.);
+        tools::report(r, title, &check, 50.);
         let (new, program) = match &target {
             Target::AppImage(_) => (archive.clone(), archive.clone()),
             _ => {
                 if !tools::unpack(&archive, &work) {
                     return Err(t("couldn't unpack the update").into());
                 }
+                tools::report(r, title, &check, 75.);
                 match &target {
                     Target::App(_) => (work.join("Lupo.app"), work.join("Lupo.app/Contents/MacOS/lupo")),
                     _ => (work.join(format!("lupo{EXE}")), work.join(format!("lupo{EXE}"))),
@@ -173,7 +176,11 @@ fn install(url: &str, target: Target, version: &str, r: &Report) -> Result<Targe
         if reported_version(&program).as_deref() != Some(version) {
             return Err(t("the downloaded update doesn't run").into());
         }
-        swap(&new, &target, &work).map_err(err)
+        swap(&new, &target, &work).map_err(err)?;
+        // Long enough to read before Lupo closes and reopens as the new version
+        tools::report(r, title, t("completed! you may now use lupo!"), 100.);
+        std::thread::sleep(Duration::from_millis(900));
+        Ok(())
     })();
     let _ = fs::remove_dir_all(&work);
     result.map(|()| target)

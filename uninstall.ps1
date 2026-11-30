@@ -102,11 +102,18 @@
         Gone $data
     }
 
-    Stage 4 'clearing caches, shortcuts and registry' {
+    Stage 4 'clearing installers, caches, shortcuts and registry' {
         $menu = [Environment]::GetFolderPath('Programs')
         $everyone = [Environment]::GetFolderPath('CommonPrograms')
         $desktop = [Environment]::GetFolderPath('Desktop')
-        Gone (Join-Path $menu 'Lupo.lnk'), (Join-Path $desktop 'Lupo.lnk'), (Join-Path $env:TEMP 'lupo-thumbs')
+        $pinned = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned'
+        $recent = Join-Path $env:APPDATA 'Microsoft\Windows\Recent'
+        Gone (Join-Path $menu 'Lupo.lnk'), (Join-Path $desktop 'Lupo.lnk'), (Join-Path $env:TEMP 'lupo-thumbs'),
+            (Join-Path $pinned 'TaskBar\Lupo.lnk'), (Join-Path $pinned 'StartMenu\Lupo.lnk'), (Join-Path $recent 'Lupo.lnk')
+        # The installer files downloaded from the release page, and their recent-file links
+        foreach ($where in (Join-Path $HOME 'Downloads'), $desktop, $recent) {
+            Gone @(Get-ChildItem -Path $where -Filter 'lupo-windows-*' -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
+        }
         Gone @(Get-ChildItem -Path $env:TEMP -Filter 'lupo-windows-*.zip' -ErrorAction SilentlyContinue | ForEach-Object FullName)
         try { Gone (Join-Path $everyone 'Lupo.lnk') } catch {} # needs admin; the setup's uninstaller removes it anyway
 
@@ -128,6 +135,10 @@
     $freed = if ($ui.bytes -lt 1MB) { '{0:N0} KB' -f ($ui.bytes / 1KB) } else { '{0:N1} MB' -f ($ui.bytes / 1MB) }
     Write-Host ''
     @'
+        ╭────────────────────────────────╮
+        │  goodbye! sorry to see you go  │
+        ╰────────────┬───────────────────╯
+                     │
               /\___________/\
              /  \         /  \
             / /\ \_______/ /\ \

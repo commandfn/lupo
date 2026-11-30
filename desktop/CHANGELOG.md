@@ -1,3 +1,14 @@
+## 0.1.2
+
+[+] Uninstaller for macOS, Linux and Windows that leaves nothing behind
+[+] Skips dependencies your computer already has
+[+] Unpacks its dependencies itself: no Python or unzip needed
+[\~] Updates show two steps, downloading and checking files
+[\~] "ready!" after setup, "completed!" after an update
+[\~] Download icon on the setup card, centered on its title
+[\~] A failed setup cleans up after itself
+[-] Removed unzip from what the Linux packages need
+
 ## 0.1.1
 
 [+] Updates itself: downloads a new version on start and reopens

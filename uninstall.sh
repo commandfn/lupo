@@ -41,13 +41,17 @@ ART
   [ "$fancy" = 0 ] || printf '\033[?25l' # hide the cursor while animating
 }
 
-# Shown at the end, eyes closed
+# Shown at the end, eyes closed, saying goodbye
 dog() {
   printf '\n'
   while IFS= read -r line; do
     printf '  %s%s%s\n' "$bold" "$line" "$reset"
     [ "$fancy" = 0 ] || sleep 0.03
   done <<'DOG'
+        ╭────────────────────────────────╮
+        │  goodbye! sorry to see you go  │
+        ╰────────────┬───────────────────╯
+                     │
               /\___________/\
              /  \         /  \
             / /\ \_______/ /\ \
@@ -125,6 +129,19 @@ remove_app_mac() {
     [ ! -x "$lsreg" ] || "$lsreg" -u "$app" 2>/dev/null || true # forget it in "Open With"
     gone "$app" "$(dirname "$app")/.lupo-update"
   done
+  # A Lupo kept in the Dock would turn into a question mark: take it out
+  dock="$HOME/Library/Preferences/com.apple.dock.plist"
+  if [ -f "$dock" ]; then
+    i=0 unpinned=0
+    while /usr/libexec/PlistBuddy -c "Print :persistent-apps:${i}" "$dock" >/dev/null 2>&1; do
+      if [ "$(/usr/libexec/PlistBuddy -c "Print :persistent-apps:${i}:tile-data:bundle-identifier" "$dock" 2>/dev/null)" = "$bundle" ]; then
+        /usr/libexec/PlistBuddy -c "Delete :persistent-apps:${i}" "$dock" && unpinned=1 && echo "Lupo in the Dock" >>"$tmp/removed"
+      else
+        i=$((i + 1))
+      fi
+    done
+    [ "$unpinned" = 0 ] || killall Dock 2>/dev/null || true
+  fi
 }
 
 remove_app_linux() {
@@ -157,6 +174,11 @@ remove_data() {
 }
 
 remove_traces() {
+  # The installer files downloaded from the release page
+  for where in "$HOME/Downloads" "$HOME/Desktop"; do
+    for file in "$where"/lupo-macos-*.dmg "$where"/lupo-macos-*.tar.gz "$where"/lupo-linux-*.deb \
+      "$where"/lupo-linux-*.rpm "$where"/lupo-linux-*.tar.gz; do gone "$file"; done
+  done
   tmpdir=${TMPDIR:-/tmp}
   gone "${tmpdir%/}/lupo-thumbs" /tmp/lupo-thumbs
   if [ "$os" = Darwin ]; then
@@ -191,7 +213,7 @@ case $os in
     ;;
 esac
 stage 3 "removing dependencies and settings" remove_data
-stage 4 "clearing caches, shortcuts and system records" remove_traces
+stage 4 "clearing installers, caches, shortcuts and system records" remove_traces
 
 freed=$(awk '{ s += $1 } END { if (s < 1024) printf "%d KB", s; else printf "%.1f MB", s / 1024 }' "$tmp/kb")
 dog

@@ -867,7 +867,6 @@ impl Lupo {
         for err in &outcome.errors {
             eprintln!("dependencies: {err}");
         }
-        let version = env!("CARGO_PKG_VERSION");
         if !outcome.errors.is_empty() {
             self.notify(true, Mark::Error, t("couldn't get the dependencies"), t("check your internet connection and restart lupo"));
         } else if let update::Update::Failed(err) = lupo {
@@ -875,11 +874,11 @@ impl Lupo {
         } else if let update::Update::Available(new) = lupo {
             self.notify(true, Mark::Info, t("a new lupo is out"), tf("version {}: update it the way you installed it", &[&new]));
         } else if std::env::args().any(|a| a == "--updated") {
-            self.notify(true, Mark::Done, t("updating lupo"), tf("done! you can use lupo {} now", &[&version]));
+            self.notify(true, Mark::Done, t("updating lupo"), t("completed! you may now use lupo!"));
         } else if !outcome.installed.is_empty() {
-            self.notify(true, Mark::Done, t("setting up lupo"), t("done! you can use lupo now"));
+            self.notify(true, Mark::Done, t("setting up lupo"), t("ready!"));
         } else if outcome.updated_to.is_some() {
-            self.notify(true, Mark::Done, t("updating dependencies"), t("done! dependencies are up to date"));
+            self.notify(true, Mark::Done, t("updating dependencies"), t("ready!"));
         }
     }
 
