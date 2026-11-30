@@ -274,10 +274,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: desktop/CHANGELOG.md, sparse-checkout-cone-mode: false }
       - uses: actions/download-artifact@v4
         with:
           pattern: pkg-*
           merge-multiple: true
+      # The release page shows this version's section of desktop/CHANGELOG.md, nothing else
+      - name: Release notes
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#desktop-v}" '$0 == v {on = 1; next} /^## / {on = 0} on' desktop/CHANGELOG.md > notes.md
+          test -s notes.md || { echo "desktop/CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -288,10 +295,4 @@ jobs:
             gh release upload "$TAG" lupo-* SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
             exit 0
           fi
-          gh release create "$TAG" lupo-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Lupo ${TAG#desktop-v}" --notes \
-          "Download the file for your computer below.
-
-          Or install with one command. macOS and Linux: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh\`
-          Windows (PowerShell): \`irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex\`
-
-          The app isn't code-signed yet. macOS: if it won't open, go to System Settings, Privacy & Security, Open Anyway. Windows: choose More info, then Run anyway."
+          gh release create "$TAG" lupo-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Lupo ${TAG#desktop-v}" --notes-file notes.md

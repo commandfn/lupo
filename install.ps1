@@ -83,6 +83,9 @@
         New-Item -ItemType Directory -Force $dir | Out-Null
         Expand-Archive -Force $zip $dir
         Remove-Item $zip
+        # Lupo isn't code-signed: drop the "downloaded from the internet" mark so SmartScreen
+        # doesn't stop it with "Windows protected your PC" (the download itself was checked over HTTPS)
+        Get-ChildItem -Recurse -File $dir | Unblock-File
         Fill 94 $state
 
         $state = 'adding to the Start menu'

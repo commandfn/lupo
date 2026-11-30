@@ -169,6 +169,9 @@ install_mac() {
   pkill -f "$dest/Lupo.app/Contents/MacOS/lupo" 2>/dev/null || true
   rm -rf "$dest/Lupo.app"
   mv "$tmp/Lupo.app" "$dest/Lupo.app"
+  # Lupo isn't notarized: clear the "downloaded from the internet" flag so macOS opens it
+  # without the Privacy & Security detour (the download itself was checked over HTTPS)
+  xattr -dr com.apple.quarantine "$dest/Lupo.app" 2>/dev/null || true
 }
 
 install_linux() {
