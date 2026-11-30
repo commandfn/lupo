@@ -350,7 +350,6 @@ pub fn friendly(stderr: &str) -> String {
     }
 }
 
-/// Saves a video's thumbnail into the temp folder (the OS clears it) and returns the file.
 /// Where lookups are kept until the next start. In the app folder, not the shared temp folder,
 /// because the JSON can hold the browser cookies used for the lookup.
 pub fn info_dir() -> Option<PathBuf> {
@@ -374,13 +373,15 @@ fn save_info(id: &str, json: &[u8]) -> Option<PathBuf> {
     std::fs::write(&path, json).ok().map(|_| path)
 }
 
+/// Saves a video's thumbnail next to the lookups (cleared on start) and returns the file.
+/// Not the temp folder: on Linux that's shared, and another user could plant a file there.
 pub fn thumbnail(id: &str, url: &str) -> Option<PathBuf> {
     // Both come from the video site: keep the id file-name safe, and only fetch web URLs
     let id = safe_id(id);
     if id.is_empty() || !is_web(url) {
         return None;
     }
-    let dir = std::env::temp_dir().join("lupo-thumbs");
+    let dir = info_dir()?.join("thumbs");
     let path = dir.join(id);
     if path.exists() {
         return Some(path);

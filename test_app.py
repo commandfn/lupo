@@ -120,8 +120,35 @@ def test_name_properties():
 
 def test_private_addresses():
     for url in ["http://[::ffff:127.0.0.1]/", "http://0x7f.1/", "http://2130706433/", "http://[::1]/",
-                "http://0.0.0.0/", "http://100.64.0.1/", "http://[fe80::1]/", "http://192.168.1.1/", "http://172.16.0.1/"]:
+                "http://0.0.0.0/", "http://100.64.0.1/", "http://[fe80::1]/", "http://192.168.1.1/", "http://172.16.0.1/",
+                "http://224.0.0.1/", "http://[ff02::1]/", "https://8.8.8.8/" + "a" * 2048]:
         assert not app.is_public_url(url), url
+
+
+def test_bad_requests():
+    """Bug: a body that wasn't an object, or a url that wasn't a string, answered HTTP 500."""
+    c = app.app.test_client()
+    for path in ("/api/info", "/api/playlist", "/api/download"):
+        for body in ([1], "x", 5, None, {"url": 5}, {"url": ["a"]}, {"url": {"u": 1}}):
+            r = c.post(path, json=body)
+            assert r.status_code == 400 and r.get_json()["error"], (path, body)
+        assert c.post(path, data="x" * 70_000, content_type="application/json").status_code == 413
+
+
+def test_queue_cap():
+    app.jobs.update({f"q{i}": {"status": "downloading"} for i in range(app.MAX_WAITING)})
+    try:
+        r = app.app.test_client().post("/api/download", json={"url": "https://8.8.8.8/v"})
+        assert r.status_code == 503 and "busy" in r.get_json()["error"]
+    finally:
+        for i in range(app.MAX_WAITING):
+            app.jobs.pop(f"q{i}")
+
+
+def test_errors_hide_details():
+    app.jobs["x"] = {"status": "downloading"}
+    app.run_download("x", "https://8.8.8.8/v", False, None, {})  # {} raises KeyError inside
+    assert app.jobs.pop("x")["error"] == "Download failed"
 
 
 if __name__ == "__main__":
@@ -131,4 +158,7 @@ if __name__ == "__main__":
     test_option_properties()
     test_name_properties()
     test_private_addresses()
+    test_bad_requests()
+    test_queue_cap()
+    test_errors_hide_details()
     print("ok")

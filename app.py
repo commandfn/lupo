@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from flask import Flask, request, jsonify, send_file, render_template
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # requests are a link and a few settings
 DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
@@ -22,6 +23,7 @@ MAX_AGE = int(os.environ.get("LUPO_MAX_AGE_MINUTES", 60)) * 60
 # Each download runs yt-dlp + ffmpeg; extra requests wait their turn instead of exhausting the server
 DOWNLOAD_SLOTS = threading.BoundedSemaphore(int(os.environ.get("LUPO_MAX_DOWNLOADS", 2)))
 MAX_PLAYLIST_ITEMS = 50
+MAX_WAITING = 20  # downloads running or queued; past this, new ones are turned away
 
 CSP = "; ".join([
     "default-src 'self'",
@@ -51,11 +53,13 @@ def is_public_url(url):
     server's own network (localhost, cloud metadata, private IPs)."""
     # ponytail: checks the first hop only; redirects and DNS rebinding can still reach private hosts
     try:
+        if len(url) > 2048:
+            return False
         parts = urlparse(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             return False
-        addresses = socket.getaddrinfo(parts.hostname, None)
-        return bool(addresses) and all(ipaddress.ip_address(a[4][0].split("%")[0]).is_global for a in addresses)
+        ips = [ipaddress.ip_address(a[4][0].split("%")[0]) for a in socket.getaddrinfo(parts.hostname, None)]
+        return bool(ips) and all(ip.is_global and not ip.is_multicast for ip in ips)
     except (ValueError, OSError):
         return False
 
@@ -68,8 +72,10 @@ BAD_URL = {"error": "Only public http or https links are supported"}
 COOKIES_SOURCE = os.environ.get("LUPO_COOKIES_FILE", "/etc/secrets/cookies.txt")
 COOKIES_FILE = None
 if os.path.isfile(COOKIES_SOURCE):
-    COOKIES_FILE = os.path.join(tempfile.gettempdir(), "lupo-cookies.txt")
-    shutil.copyfile(COOKIES_SOURCE, COOKIES_FILE)
+    # mkstemp: a new file only this user can read, not a fixed name in the shared temp folder
+    fd, COOKIES_FILE = tempfile.mkstemp(prefix="lupo-cookies-", suffix=".txt")
+    with os.fdopen(fd, "wb") as out, open(COOKIES_SOURCE, "rb") as src:
+        shutil.copyfileobj(src, out)
 
 
 def ytdlp(*args):
@@ -81,6 +87,20 @@ def ytdlp_error(result, url):
     stderr = result.stderr.strip()
     print(f"yt-dlp failed for {url}:\n{stderr[-2000:]}", flush=True)
     return stderr.split("\n")[-1] if stderr else "yt-dlp failed without an error message"
+
+def read_request():
+    """The JSON body as a dict and its url as a string, whatever the client sent."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    url = data.get("url")
+    return data, url.strip() if isinstance(url, str) else ""
+
+
+def failed(what, e):
+    """Log an unexpected error and give the user a plain message without server details."""
+    print(f"{what}: {e!r}", flush=True)
+    return what
+
 
 jobs = {}
 
@@ -240,9 +260,9 @@ def download_name(job, ext, filename_style):
 def run_download(job_id, url, audio, height, opts):
     job = jobs[job_id]
     out_template = os.path.join(DOWNLOAD_DIR, f"{job_id}.%(ext)s")
-    cmd = build_command(url, out_template, audio, height, opts)
 
     try:
+        cmd = build_command(url, out_template, audio, height, opts)
         with DOWNLOAD_SLOTS:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if result.returncode != 0:
@@ -276,7 +296,7 @@ def run_download(job_id, url, audio, height, opts):
         job["error"] = "Download timed out (5 min limit)"
     except Exception as e:
         job["status"] = "error"
-        job["error"] = str(e)
+        job["error"] = failed("Download failed", e)
 
 
 @app.route("/")
@@ -286,8 +306,7 @@ def index():
 
 @app.route("/api/info", methods=["POST"])
 def get_info():
-    data = request.get_json(silent=True) or {}
-    url = data.get("url", "").strip()
+    data, url = read_request()
     if not url:
         return jsonify({"error": "No URL provided"}), 400
     if not is_public_url(url):
@@ -329,13 +348,12 @@ def get_info():
     except subprocess.TimeoutExpired:
         return jsonify({"error": "Timed out fetching video info"}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        return jsonify({"error": failed("Couldn't read this link", e)}), 400
 
 
 @app.route("/api/playlist", methods=["POST"])
 def get_playlist_info():
-    data = request.get_json(silent=True) or {}
-    url = data.get("url", "").strip()
+    data, url = read_request()
     if not url:
         return jsonify({"error": "No URL provided"}), 400
     if not is_public_url(url):
@@ -354,13 +372,12 @@ def get_playlist_info():
     except subprocess.TimeoutExpired:
         return jsonify({"error": "Timed out fetching playlist info"}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        return jsonify({"error": failed("Couldn't read this link", e)}), 400
 
 
 @app.route("/api/download", methods=["POST"])
 def start_download():
-    data = request.get_json(silent=True) or {}
-    url = data.get("url", "").strip()
+    data, url = read_request()
     audio = data.get("format") == "audio"
     height = data.get("height")
     height = height if isinstance(height, int) and 0 < height <= 10000 else None
@@ -372,6 +389,9 @@ def start_download():
         return jsonify({"error": "No URL provided"}), 400
     if not is_public_url(url):
         return jsonify(BAD_URL), 400
+
+    if sum(job["status"] == "downloading" for job in list(jobs.values())) >= MAX_WAITING:
+        return jsonify({"error": "The server is busy, try again in a minute"}), 503
 
     job_id = uuid.uuid4().hex[:10]
     jobs[job_id] = {"status": "downloading", "url": url, "title": title, "uploader": uploader}

@@ -85,10 +85,16 @@ pub fn fetch(url: &str, to: &Path) -> bool {
     fetch_with_progress(url, to, |_| {})
 }
 
+/// Before any other curl flags: -q skips the user's ~/.curlrc, -g stops a site's URL with
+/// {a,b} or [1-9] in it turning into many requests, --proto keeps every hop on http(s)
+/// (tests also allow file://, to install updates from a local archive).
+const CURL: [&str; 4] = ["-q", "-g", "--proto", if cfg!(test) { "=http,https,file" } else { "=http,https" }];
+
 /// curl's progress bar ("###   45.2%") is parsed for the percentage.
 pub fn fetch_with_progress(url: &str, to: &Path, progress: impl Fn(f32)) -> bool {
     // ponytail: curl ships with macOS, Windows 10+ and most Linux installs; swap for an HTTP crate if that bites
     let Ok(mut child) = command("curl")
+        .args(CURL)
         .args(["-fSL", "-#", "--max-time", "600", "-o"])
         .arg(to)
         .arg(url)
@@ -236,6 +242,7 @@ fn latest_ytdlp() -> Option<String> {
 pub fn redirect(url: &str) -> Option<String> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let out = command("curl")
+        .args(CURL)
         .args(["-fsS", "--max-time", "15", "-o", null, "-w", "%{redirect_url}"])
         .arg(url)
         .output()
