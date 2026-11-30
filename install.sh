@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs the Lupo desktop app on macOS or Linux:
 #   curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/install.sh | sh
-# Running it again updates Lupo. LUPO_DIR overrides where it goes, NO_COLOR turns colour off.
+# Running it again updates Lupo, then opens it (LUPO_NO_OPEN=1 doesn't).
+# LUPO_DIR overrides where it goes, NO_COLOR turns colour off.
 # LUPO_ARCHIVE installs a local .tar.gz instead of downloading one.
 set -eu
 
@@ -121,6 +122,8 @@ step unpack "$asset" tar -xzf "$tmp/lupo.tar.gz" -C "$tmp"
 
 install_mac() {
   mkdir -p "$dest"
+  # Close a running copy so the new one is what opens
+  pkill -f "$dest/Lupo.app/Contents/MacOS/lupo" 2>/dev/null || true
   rm -rf "$dest/Lupo.app"
   mv "$tmp/Lupo.app" "$dest/Lupo.app"
 }
@@ -143,18 +146,34 @@ Categories=AudioVideo;Network;
 EOF
 }
 
+opened=0
 if [ "$(uname -s)" = Darwin ]; then
-  dest="${LUPO_DIR:-/Applications}"
-  [ -w "$dest" ] || dest="$HOME/Applications"
+  # /Applications needs no password for most accounts; fall back to the user's own folder
+  dest="${LUPO_DIR:-}"
+  if [ -z "$dest" ]; then
+    dest=/Applications
+    [ -w "$dest" ] || dest="$HOME/Applications"
+  fi
   step install "$dest/Lupo.app" install_mac
   launch="open \"$dest/Lupo.app\""
-  hint="or find Lupo in Spotlight and Launchpad"
+  hint="find it again in Spotlight and Launchpad"
+  if [ -z "${LUPO_NO_OPEN:-}" ] && open "$dest/Lupo.app" 2>/dev/null; then opened=1; fi
 else
   dest="${LUPO_DIR:-$HOME/.local/bin}"
   step install "$dest/lupo" install_linux
   launch="$dest/lupo"
-  hint="or find Lupo in your app menu"
+  hint="find it again in your app menu"
+  # Only with a desktop session (not over plain SSH)
+  if [ -z "${LUPO_NO_OPEN:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    nohup "$dest/lupo" >/dev/null 2>&1 </dev/null &
+    opened=1
+  fi
 fi
 
-printf '\n  %sLupo is ready.%s\n\n  %s%s%s\n  %s%s%s\n  %srun this installer again to update%s\n\n' \
-  "$bold" "$reset" "$accent" "$launch" "$reset" "$dim" "$hint" "$reset" "$dim" "$reset"
+if [ "$opened" = 1 ]; then
+  ok open "Lupo is starting"
+  printf '\n  %sLupo is ready.%s\n  %sthe first start takes a minute while it gets its download tools%s\n' "$bold" "$reset" "$dim" "$reset"
+else
+  printf '\n  %sLupo is ready.%s  start it with:\n\n  %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+fi
+printf '  %s%s\n  run this installer again to update%s\n\n' "$dim" "$hint" "$reset"
