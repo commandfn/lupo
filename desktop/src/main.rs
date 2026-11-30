@@ -591,7 +591,7 @@ impl Lupo {
         drop(job);
 
         let action = if busy {
-            Button::new(("stop", ix)).ghost().small().icon(Lucide::Square).tooltip("stop").on_click(cx.listener(
+            Button::new(("stop", ix)).outline().icon(Lucide::Square).label("stop").w(px(140.)).on_click(cx.listener(
                 move |this, _, _, cx| {
                     let item = &this.items[ix];
                     match &item.child {
@@ -604,13 +604,13 @@ impl Lupo {
             ))
         } else if let Some(path) = done_file.clone() {
             Button::new(("show", ix))
-                .ghost()
-                .small()
+                .outline()
                 .icon(Lucide::FolderOpen)
-                .tooltip("show in folder")
+                .label("open folder")
+                .w(px(140.))
                 .on_click(move |_, _, _| reveal(&path))
         } else {
-            Button::new(("retry", ix)).ghost().small().icon(Lucide::RotateCw).tooltip("try again").on_click(cx.listener(
+            Button::new(("retry", ix)).outline().icon(Lucide::RotateCw).label("try again").w(px(140.)).on_click(cx.listener(
                 move |this, _, _, cx| {
                     let item = &mut this.items[ix];
                     let thumb = item.job.lock().unwrap().thumb.take();
