@@ -165,6 +165,7 @@ pub fn style_theme(cx: &mut App) {
     theme.radius = px(4.);
     theme.radius_lg = px(6.);
     theme.shadow = false;
+    theme.notification.placement = gpui_kit::Anchor::BottomRight;
 }
 
 pub fn apply_theme(choice: &str, window: &mut Window, cx: &mut App) {
