@@ -473,17 +473,16 @@ impl Lupo {
         div()
             .flex()
             .items_center()
-            .gap_2()
-            .px_4()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .gap_1()
+            // Lives in the title bar: keep clicks on these from starting a window drag
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("paste")
                     .primary()
+                    .small()
                     .icon(Lucide::Plus)
                     .label("paste link")
-                    .w(px(148.))
+                    .mr_1()
                     .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             )
             .child(
@@ -659,20 +658,18 @@ impl Lupo {
 impl Lupo {
     fn downloads_page(&self, cx: &mut Context<Self>) -> Div {
         let count = self.visible().count();
-        let toolbar = self.toolbar(cx);
         let ixs: Vec<usize> = self.visible().map(|(ix, _)| ix).collect();
         let rows: Vec<_> = ixs.into_iter().map(|ix| self.row(ix, &self.items[ix], cx).into_any_element()).collect();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(toolbar)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .px_4()
-                    .pt_2()
+                    .pt_1()
                     .child(
                         TabBar::new("tabs")
                             .underline()
@@ -696,7 +693,8 @@ impl Lupo {
                     .id("list")
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_4()
+                    .px_4()
+                    .py_3()
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -717,15 +715,17 @@ impl Lupo {
     }
 
     /// Flat title bar: drag area plus minimize, zoom and close.
+    /// The only bar: the downloads toolbar (or the settings breadcrumb), a drag area, and window buttons.
     fn title_bar(&self, cx: &mut Context<Self>) -> Div {
+        let toolbar = (self.page == Page::Downloads).then(|| self.toolbar(cx));
         let theme = cx.theme();
         let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().small().icon(icon);
         div()
-            .h(px(40.))
+            .h(px(48.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .pl_4()
+            .pl_3()
             .pr_2()
             .border_b_1()
             .border_color(theme.border)
@@ -741,12 +741,12 @@ impl Lupo {
                         }))),
                 )
             })
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("lupo"))
-            .child(div().text_sm().text_color(theme.muted_foreground).px_2().child("/"))
-            .child(div().text_sm().text_color(theme.muted_foreground).child(match self.page {
-                Page::Downloads => "downloads",
-                Page::Settings => "settings",
-            }))
+            .when(self.page == Page::Settings, |bar| {
+                bar.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("lupo"))
+                    .child(div().text_sm().text_color(theme.muted_foreground).px_2().child("/"))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child("settings"))
+            })
+            .children(toolbar)
             .child(div().flex_1())
             .child(
                 div()
