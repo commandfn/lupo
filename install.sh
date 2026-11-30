@@ -9,12 +9,12 @@ set -eu
 repo="commandfn/lupo"
 
 # Colour and animation only on a real terminal, so logs stay plain
-fancy=0 bold='' dim='' red='' green='' accent='' reset=''
+fancy=0 bold='' dim='' red='' accent='' reset=''
 if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
   fancy=1
   if [ -z "${NO_COLOR:-}" ]; then
     esc=$(printf '\033')
-    bold="${esc}[1m" dim="${esc}[2m" red="${esc}[31m" green="${esc}[32m" accent="${esc}[38;5;208m" reset="${esc}[0m"
+    bold="${esc}[1m" dim="${esc}[2m" red="${esc}[31m" accent="${esc}[38;5;208m" reset="${esc}[0m"
   fi
 fi
 
@@ -38,87 +38,128 @@ banner() {
 │  │ │├─╯│ │   ││╰┤╰─╮ │ ├─┤│  │  ├╴ ├┬╯
 ╰─╴╰─╯╵  ╰─╯   ╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
 ART
-  printf '\n'
+  printf '\n  %sbootstrapper by Nam Nguyen%s\n\n' "$dim" "$reset"
   [ "$fancy" = 0 ] || printf '\033[?25l' # hide the cursor while animating
 }
 
-clear_line() { [ "$fancy" = 0 ] || printf '\r\033[K'; }
-ok() {
-  clear_line
-  printf '  %s✓%s %-10s %s%s%s\n' "$green" "$reset" "$1" "$dim" "$2" "$reset"
+# Shown once everything is installed, as Lupo starts
+dog() {
+  printf '\n'
+  while IFS= read -r line; do
+    printf '  %s%s%s\n' "$bold" "$line" "$reset"
+    [ "$fancy" = 0 ] || sleep 0.03
+  done <<'DOG'
+              /\___________/\
+             /  \         /  \
+            / /\ \_______/ /\ \
+              |   o     o   |
+              |      ▼      |
+               \    \U/    /
+           ____(")_______(")____
+DOG
 }
+
+# One bar for the whole install, with what is happening now next to it
+pct=0 tick=0 state=''
+draw() {
+  [ "$fancy" = 1 ] || return 0
+  tick=$(((tick + 1) % 4))
+  case $tick in 0) spin='|' ;; 1) spin='/' ;; 2) spin='-' ;; *) spin='\' ;; esac
+  [ "$pct" -lt 100 ] || spin='✓'
+  filled=$((pct * 32 / 100)) i=0 done_part='' todo_part=''
+  while [ "$i" -lt 32 ]; do
+    if [ "$i" -lt "$filled" ]; then done_part="${done_part}█"; else todo_part="${todo_part}░"; fi
+    i=$((i + 1))
+  done
+  printf '\r  %s%s%s%s%s%s %3d%%  %s %s\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct" "$spin" "$state"
+}
+
+# say <state>: plain output gets one line per state
+say() {
+  state=$1
+  if [ "$fancy" = 1 ]; then draw; else printf '  %s\n' "$state"; fi
+}
+
+# fill <percent>: slide the bar forward
+fill() {
+  while [ "$fancy" = 1 ] && [ "$pct" -lt "$1" ]; do
+    pct=$((pct + 2))
+    [ "$pct" -le "$1" ] || pct=$1
+    draw
+    sleep 0.015
+  done
+  pct=$1
+  draw
+}
+
 die() {
-  clear_line
+  [ "$fancy" = 0 ] || printf '\n'
   printf '  %s✗ %s%s\n' "$red" "$1" "$reset" >&2
   [ ! -s "$tmp/log" ] || sed 's/^/    /' "$tmp/log" >&2
   printf '\n' >&2
   exit 1
 }
 
-# step <label> <detail> <command...>: spinner while it runs, then a tick or the error
+# step <state> <percent when done> <command...>
 step() {
-  label=$1 detail=$2
+  say "$1"
+  target=$2
   shift 2
   "$@" >"$tmp/log" 2>&1 &
   job=$!
-  if [ "$fancy" = 1 ]; then
-    while kill -0 "$job" 2>/dev/null; do
-      for frame in ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏; do
-        printf '\r  %s%s%s %-10s %s%s%s\033[K' "$accent" "$frame" "$reset" "$label" "$dim" "$detail" "$reset"
-        sleep 0.08
-        kill -0 "$job" 2>/dev/null || break
-      done
-    done
-  fi
-  wait "$job" || die "$label failed"
+  while [ "$fancy" = 1 ] && kill -0 "$job" 2>/dev/null; do
+    draw
+    sleep 0.08
+  done
+  wait "$job" || die "couldn't finish: $state"
   job=''
-  ok "$label" "$detail"
+  fill "$target"
 }
 
-mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1048576 }'; }
-
-# download <url> <file>: a progress bar drawn from the size of the file so far
+# download <url> <file>: the bar follows the size of the file so far (5% to 85%)
 download() {
+  say "finding the newest Lupo"
   total=0
   if [ "$fancy" = 1 ]; then
     total=$(curl -fsSIL "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
   fi
+  fill 5
+  say "downloading Lupo"
   curl -fsSL "$1" -o "$2" 2>"$tmp/log" &
   job=$!
-  if [ "$fancy" = 1 ] && [ "$total" -gt 0 ]; then
-    while kill -0 "$job" 2>/dev/null; do
-      have=0
-      [ ! -f "$2" ] || have=$(($(wc -c <"$2")))
-      bar=$(awk -v h="$have" -v t="$total" 'BEGIN {
-        p = h / t; if (p > 1) p = 1
-        for (i = 0; i < 24; i++) s = s (i < int(p * 24) ? "━" : "─")
-        printf "%s %3d%%", s, p * 100 }')
-      printf '\r  %s↓%s %-10s %s %s%s%s\033[K' "$accent" "$reset" download "$bar" "$dim" "$(mb "$total")" "$reset"
-      sleep 0.1
-    done
-  fi
+  while [ "$fancy" = 1 ] && kill -0 "$job" 2>/dev/null; do
+    if [ "$total" -gt 0 ] && [ -f "$2" ]; then
+      have=$(($(wc -c <"$2")))
+      state=$(awk -v h="$have" -v t="$total" 'BEGIN { printf "downloading Lupo  %.1f / %.1f MB", h / 1048576, t / 1048576 }')
+      pct=$((5 + have * 80 / total))
+      [ "$pct" -le 85 ] || pct=85
+    fi
+    draw
+    sleep 0.1
+  done
   wait "$job" || die "download failed: $1"
   job=''
-  ok download "$(mb $(($(wc -c <"$2"))))"
+  state="downloading Lupo"
+  fill 85
 }
 
 banner
+say "getting ready"
 
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) asset=lupo-macos-arm64 system="macOS, Apple chip" ;;
-  Darwin-x86_64) asset=lupo-macos-x64 system="macOS, Intel" ;;
-  Linux-x86_64 | Linux-amd64) asset=lupo-linux-x64 system="Linux, x64" ;;
-  Linux-aarch64 | Linux-arm64) asset=lupo-linux-arm64 system="Linux, ARM64" ;;
+  Darwin-arm64) asset=lupo-macos-arm64 ;;
+  Darwin-x86_64) asset=lupo-macos-x64 ;;
+  Linux-x86_64 | Linux-amd64) asset=lupo-linux-x64 ;;
+  Linux-aarch64 | Linux-arm64) asset=lupo-linux-arm64 ;;
   *) die "no build for $(uname -s) $(uname -m) yet" ;;
 esac
-ok system "$system"
 
 if [ -n "${LUPO_ARCHIVE:-}" ]; then
-  step copy "local archive" cp "$LUPO_ARCHIVE" "$tmp/lupo.tar.gz" # a local build, for testing this script
+  step "copying the local build" 85 cp "$LUPO_ARCHIVE" "$tmp/lupo.tar.gz" # for testing this script
 else
   download "https://github.com/$repo/releases/latest/download/$asset.tar.gz" "$tmp/lupo.tar.gz"
 fi
-step unpack "$asset" tar -xzf "$tmp/lupo.tar.gz" -C "$tmp"
+step "unpacking" 92 tar -xzf "$tmp/lupo.tar.gz" -C "$tmp"
 
 install_mac() {
   mkdir -p "$dest"
@@ -154,26 +195,28 @@ if [ "$(uname -s)" = Darwin ]; then
     dest=/Applications
     [ -w "$dest" ] || dest="$HOME/Applications"
   fi
-  step install "$dest/Lupo.app" install_mac
+  step "installing" 97 install_mac
   launch="open \"$dest/Lupo.app\""
-  hint="find it again in Spotlight and Launchpad"
+  say "opening Lupo"
   if [ -z "${LUPO_NO_OPEN:-}" ] && open "$dest/Lupo.app" 2>/dev/null; then opened=1; fi
 else
   dest="${LUPO_DIR:-$HOME/.local/bin}"
-  step install "$dest/lupo" install_linux
+  step "installing" 97 install_linux
   launch="$dest/lupo"
-  hint="find it again in your app menu"
+  say "opening Lupo"
   # Only with a desktop session (not over plain SSH)
   if [ -z "${LUPO_NO_OPEN:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     nohup "$dest/lupo" >/dev/null 2>&1 </dev/null &
     opened=1
   fi
 fi
+state="ready"
+fill 100
+[ "$fancy" = 0 ] || printf '\n'
+dog
 
 if [ "$opened" = 1 ]; then
-  ok open "Lupo is starting"
-  printf '\n  %sLupo is ready.%s\n  %sthe first start takes a minute while it gets its download tools%s\n' "$bold" "$reset" "$dim" "$reset"
+  printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its tools.%s\n\n' "$bold" "$reset" "$dim" "$reset"
 else
-  printf '\n  %sLupo is ready.%s  start it with:\n\n  %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+  printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
 fi
-printf '  %s%s\n  run this installer again to update%s\n\n' "$dim" "$hint" "$reset"
