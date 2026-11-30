@@ -1,3 +1,9 @@
+## 0.1.5
+
+[+] Mute videos: Settings → downloads → sound saves videos without their sound track
+[+] Speed graph in the status bar, the last 30 seconds
+[\~] Sponsor segments moved to the second column in Settings → downloads
+
 ## 0.1.4
 
 [+] New formats: OGG, ALAC, AIFF, WavPack, GIF and SRT subtitles

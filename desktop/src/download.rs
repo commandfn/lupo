@@ -157,9 +157,18 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
         };
         let res = req.height.map_or("res".into(), |h| format!("res:{h}"));
         let merge = if req.format == "mkv" { "mkv".into() } else { format!("{}/mkv", req.format) };
-        a.extend(["-f".into(), "bv*+ba/b".into()]);
         a.extend(["-S".into(), format!("{res},vcodec:{vcodec},acodec:{acodec}")]);
-        a.extend(["--merge-output-format".into(), merge]);
+        if s.mute_video {
+            // The video stream alone; a site with only sound-and-video files gets its sound
+            // track dropped by a copy pass (no re-encoding)
+            let remux = if req.format == "webm" { "webm>webm/mkv".into() } else { req.format.to_string() };
+            a.extend(["-f", "bv*/b", "--remux-video"].map(String::from));
+            a.push(remux);
+            a.extend(["--use-postprocessor", "FFmpegCopyStream", "--postprocessor-args", "CopyStream:-an"].map(String::from));
+        } else {
+            a.extend(["-f".into(), "bv*+ba/b".into()]);
+            a.extend(["--merge-output-format".into(), merge]);
+        }
         match subtitle_code(s.subtitles) {
             "none" => {}
             "all" => a.extend(["--embed-subs".into(), "--sub-langs".into(), "all,-live_chat".into()]),
@@ -653,6 +662,13 @@ mod tests {
         let gif = args(&req(false, "gif"), &all);
         assert!(gif.contains(&"bv*[height<=480]/b[height<=480]/bv*/b".into()) && gif.contains(&GIF.into()));
         assert!(!gif.iter().any(|a| a.starts_with("--embed") || a == "--merge-output-format"));
+
+        let mute = Settings { mute_video: true, ..Default::default() };
+        let quiet = args(&req(false, "webm"), &mute);
+        assert!(quiet.contains(&"bv*/b".into()) && quiet.contains(&"webm>webm/mkv".into()) && quiet.contains(&"CopyStream:-an".into()));
+        assert!(!quiet.contains(&"bv*+ba/b".into()) && !quiet.contains(&"--merge-output-format".into()));
+        assert!(!args(&req(true, "mp3"), &mute).contains(&"CopyStream:-an".into()), "audio keeps its sound");
+        assert!(!args(&req(false, "gif"), &mute).contains(&"--remux-video".into()));
     }
 
     #[test]

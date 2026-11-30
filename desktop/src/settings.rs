@@ -21,6 +21,7 @@ pub struct Settings {
     pub theme: &'static str,
     pub filename: &'static str,
     pub codec: &'static str,
+    pub mute_video: bool,
     pub subtitles: &'static str,
     pub sponsorblock: &'static str,
     pub audio_bitrate: &'static str,
@@ -49,6 +50,7 @@ impl Default for Settings {
             theme: "auto",
             filename: "title",
             codec: "h264",
+            mute_video: false,
             subtitles: "none",
             sponsorblock: "keep",
             audio_bitrate: "192",
@@ -139,6 +141,7 @@ impl Settings {
             theme: pick(saved, "theme", &THEMES, d.theme),
             filename: pick(saved, "filename", &FILENAMES, d.filename),
             codec: pick(saved, "codec", &CODECS, d.codec),
+            mute_video: flag(saved, "mute_video", d.mute_video),
             subtitles: pick(saved, "subtitles", &SUBTITLES, d.subtitles),
             sponsorblock: pick(saved, "sponsorblock", &SPONSOR, d.sponsorblock),
             audio_bitrate: pick(saved, "audio_bitrate", &BITRATES, d.audio_bitrate),
@@ -168,8 +171,8 @@ impl Settings {
     fn text(&self) -> String {
         let s = self;
         format!(
-            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\nlanguage={}\n",
-            s.theme, s.filename, s.codec, s.subtitles, s.sponsorblock, s.audio_bitrate, s.loudnorm,
+            "theme={}\nfilename={}\ncodec={}\nmute_video={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\nlanguage={}\n",
+            s.theme, s.filename, s.codec, s.mute_video, s.subtitles, s.sponsorblock, s.audio_bitrate, s.loudnorm,
             s.embed_metadata, s.embed_thumbnail, s.embed_chapters, s.simultaneous, s.keep_awake,
             s.cookies_from, s.notify, s.after_download, s.playlist_folder, s.speed_limit, s.fragments,
             s.ip_version, s.file_date, s.write_thumbnail, s.update_ytdlp, s.language,
@@ -394,15 +397,15 @@ impl Lupo {
                         cx,
                     ))
                     .child(field(
-                        t("subtitles"),
-                        t("embeds the uploader's subtitles in this language, if the video has them."),
-                        select("subtitles", &SUBTITLES, s.subtitles, view.clone(), |this, v, _, _| this.settings.subtitles = v),
+                        t("sound"),
+                        t("videos are saved without their sound track. audio downloads aren't affected."),
+                        toggle("mute", t("mute videos"), s.mute_video, view.clone(), |this, on| this.settings.mute_video = on),
                         cx,
                     ))
                     .child(field(
-                        t("sponsor segments"),
-                        t("youtube only. paid promotions, self-promotion and subscribe reminders, from the community sponsorblock list."),
-                        select("sponsorblock", &SPONSOR, s.sponsorblock, view.clone(), |this, v, _, _| this.settings.sponsorblock = v),
+                        t("subtitles"),
+                        t("embeds the uploader's subtitles in this language, if the video has them."),
+                        select("subtitles", &SUBTITLES, s.subtitles, view.clone(), |this, v, _, _| this.settings.subtitles = v),
                         cx,
                     )),
                 column()
@@ -415,7 +418,13 @@ impl Lupo {
                     .child(field(
                         t("loudness"),
                         t("brings every track to the loudness streaming apps use (-14 LUFS)."),
-                        toggle("loudnorm", t("even out loudness"), s.loudnorm, view, |this, on| this.settings.loudnorm = on),
+                        toggle("loudnorm", t("even out loudness"), s.loudnorm, view.clone(), |this, on| this.settings.loudnorm = on),
+                        cx,
+                    ))
+                    .child(field(
+                        t("sponsor segments"),
+                        t("youtube only. paid promotions, self-promotion and subscribe reminders, from the community sponsorblock list."),
+                        select("sponsorblock", &SPONSOR, s.sponsorblock, view, |this, v, _, _| this.settings.sponsorblock = v),
                         cx,
                     )),
             ),
@@ -573,6 +582,7 @@ pub(crate) const CHOICES: &[(&str, Option<&[&str]>)] = &[
     ("codec", Some(&CODECS)),
     ("subtitles", Some(&SUBTITLES)),
     ("sponsorblock", Some(&SPONSOR)),
+    ("mute_video", None),
     ("audio_bitrate", Some(&BITRATES)),
     ("loudnorm", None),
     ("embed_metadata", None),

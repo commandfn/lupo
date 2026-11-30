@@ -128,6 +128,16 @@ pub(crate) fn translated_choices() -> Vec<&'static str> {
 }
 
 #[test]
+fn sparkline_keeps_its_width() {
+    assert_eq!(sparkline(&[]), "▁".repeat(20));
+    // 6 ticks per block, slowest to fastest, right-aligned
+    let s: Vec<f64> = [4e6; 6].into_iter().chain([7e6; 6]).chain([10e6; 6]).collect();
+    assert_eq!(sparkline(&s), format!("{}▁▅█", "▁".repeat(17)));
+    // 120 ticks fill the line exactly; a flat speed (or paused, all zero) sits in the middle
+    assert_eq!(sparkline(&[0.; 120]), "▄".repeat(20));
+}
+
+#[test]
 fn reads_links_like_the_website() {
     let text = "https://a.com/1, https://b.com/2\nhttp://c.com\thttps://a.com/1 not-a-link ftp://d.com";
     assert_eq!(links(text), ["https://a.com/1", "https://b.com/2", "http://c.com"]);
@@ -213,6 +223,17 @@ pub struct Lupo {
     /// Lowercased search text, kept in sync with `search`
     query: String,
     sort: &'static str,
+    /// Total download speed at each tick for the status bar graph, the last 30 s
+    speeds: Vec<f64>,
+}
+
+/// What the status bar sums over the queued and running downloads.
+struct Totals {
+    active: usize,
+    running: usize,
+    done: f64,
+    total: f64,
+    speed: f64,
 }
 
 impl Lupo {
@@ -245,6 +266,7 @@ impl Lupo {
             search,
             query: String::new(),
             sort: "newest",
+            speeds: Vec::new(),
             one_click: saved.get("one_click").is_some_and(|v| v == "true"),
             kind: if pick("kind", &KINDS, "video") == "audio" { Kind::Audio } else { Kind::Video },
             quality: pick("quality", &QUALITIES, "1080p"),
@@ -347,9 +369,39 @@ impl Lupo {
             self.notify(false, mark, title, detail);
         }
         self.pump();
+        let totals = self.totals();
+        if totals.active == 0 {
+            self.speeds.clear();
+        } else {
+            self.speeds.push(if totals.running > 0 { totals.speed } else { 0. });
+            if self.speeds.len() > 120 {
+                self.speeds.remove(0);
+            }
+        }
         if changed {
             cx.notify();
         }
+    }
+
+    fn totals(&self) -> Totals {
+        let mut t = Totals { active: 0, running: 0, done: 0., total: 0., speed: 0. };
+        for item in &self.items {
+            let job = item.job.lock().unwrap();
+            match job.state {
+                State::Queued => t.active += 1,
+                State::Running | State::Paused => {
+                    t.active += 1;
+                    t.done += job.done;
+                    t.total += job.total.unwrap_or(0.);
+                    if matches!(job.state, State::Running) {
+                        t.running += 1;
+                        t.speed += job.speed.unwrap_or(0.);
+                    }
+                }
+                _ => {}
+            }
+        }
+        t
     }
 
     /// Starts queued downloads while fewer than "downloads at once" are running.
@@ -538,6 +590,20 @@ fn links(text: &str) -> Vec<String> {
 
 fn looks_like_playlist(url: &str) -> bool {
     ["list=", "/playlist", "/sets/", "/album/", "/@", "/channel/", "/c/", "/user/"].iter().any(|p| url.contains(p))
+}
+
+/// The total speed over the last 30 s as 20 block characters, like a terminal sparkline.
+/// Each character is the average of 6 ticks (1.5 s). Like `spark`, it runs from the slowest
+/// to the fastest block, so a steady speed still shows its ups and downs.
+fn sparkline(speeds: &[f64]) -> String {
+    const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let buckets: Vec<f64> = speeds.chunks(6).map(|c| c.iter().sum::<f64>() / c.len() as f64).collect();
+    let lo = buckets.iter().cloned().fold(f64::MAX, f64::min);
+    let hi = buckets.iter().cloned().fold(0., f64::max);
+    let level = |b: f64| if hi - lo < 1. { 3 } else { ((b - lo) / (hi - lo) * 7.).round() as usize };
+    let line: String = buckets.iter().map(|&b| BLOCKS[level(b)]).collect();
+    // Padded on the left so the line grows from the right and keeps its width
+    format!("{line:▁>20}")
 }
 
 /// The one card style, for the setup progress and every notification.
@@ -1135,23 +1201,7 @@ impl Lupo {
 
     /// The bar under the list while anything is queued, running or paused: how many, and all of them as one.
     fn status_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (mut active, mut running, mut done, mut total, mut speed) = (0, 0, 0., 0., 0.);
-        for item in &self.items {
-            let job = item.job.lock().unwrap();
-            match job.state {
-                State::Queued => active += 1,
-                State::Running | State::Paused => {
-                    active += 1;
-                    done += job.done;
-                    total += job.total.unwrap_or(0.);
-                    if matches!(job.state, State::Running) {
-                        running += 1;
-                        speed += job.speed.unwrap_or(0.);
-                    }
-                }
-                _ => {}
-            }
-        }
+        let Totals { active, running, done, total, speed } = self.totals();
         if active == 0 {
             return None;
         }
@@ -1185,7 +1235,8 @@ impl Lupo {
                         .child(Icon::new(if paused { Lucide::Pause } else { Lucide::Download }).with_size(px(14.)))
                         .child(if paused { t("all paused").to_string() } else { tf("{} downloading", &[&active]) })
                         .child(div().flex_1())
-                        .child(div().text_color(theme.muted_foreground).child(numbers.join(" · "))),
+                        .child(div().text_color(theme.muted_foreground).child(numbers.join(" · ")))
+                        .child(div().text_color(theme.muted_foreground).child(sparkline(&self.speeds))),
                 ),
         )
     }
