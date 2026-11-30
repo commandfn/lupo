@@ -192,6 +192,8 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
             return handle;
         }
     };
+    #[cfg(not(target_os = "macos"))]
+    let _ = keep_awake;
     #[cfg(target_os = "macos")]
     if keep_awake {
         // caffeinate exits on its own when yt-dlp does

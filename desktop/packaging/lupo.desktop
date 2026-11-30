@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Lupo
+Comment=Download videos and audio
+Exec=lupo
+Icon=lupo
+Terminal=false
+Categories=AudioVideo;Network;

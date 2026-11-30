@@ -26,7 +26,8 @@ use gpui_kit::{
     App, AppContext as _, Bounds, Context, Div, Entity, Hsla, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    ObjectFit, StyledImage as _, WindowOptions, div, img, prelude::FluentBuilder as _, px, size,
+    ObjectFit, StyledImage as _, WindowControlArea, WindowDecorations, WindowOptions, div, img,
+    prelude::FluentBuilder as _, px, size,
 };
 
 fn main() {
@@ -47,6 +48,8 @@ fn main() {
                 ))),
                 // Narrower than the default width and the title bar runs out of room for its buttons
                 window_min_size: Some(size(px(1040.), px(560.))),
+                // Linux: no window-manager title bar over ours; gpui-component draws the resize borders
+                window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Client),
                 // Lupo draws its own flat title bar; macOS keeps the rounded corners and shadow
                 titlebar: Some(TitlebarOptions {
                     title: Some("Lupo".into()),
@@ -200,6 +203,7 @@ impl Lupo {
             .ok();
         })
         .detach();
+        #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
         if this.settings.theme != "auto" {
             settings::apply_theme(this.settings.theme, window, cx);
@@ -592,6 +596,8 @@ impl Lupo {
             .items_center()
             .gap_1()
             // Lives in the title bar: keep clicks on these from starting a window drag
+            // (occlude does it on Windows, stop_propagation on macOS and Linux)
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("paste")
@@ -955,10 +961,13 @@ impl Lupo {
             .pr_2()
             .border_b_1()
             .border_color(theme.border)
+            // Windows moves the window itself from a marked area; macOS and Linux need the call
+            .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
             .when(self.page == Page::Settings, |bar| {
                 bar.child(
                     div()
+                        .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .mr_2()
                         .child(control("back", Lucide::ArrowLeft).tooltip("back to downloads").on_click(cx.listener(|this, _, _, cx| {
@@ -979,6 +988,7 @@ impl Lupo {
                     .flex()
                     .gap_1()
                     // Keep clicks on the buttons from starting a window drag
+                    .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         control("settings", Lucide::SlidersHorizontal)
@@ -989,9 +999,11 @@ impl Lupo {
                                 cx.notify();
                             })),
                     )
-                    .child(control("minimize", Lucide::Minus).on_click(|_, window, _| window.minimize_window()))
-                    .child(control("zoom", Lucide::Maximize2).on_click(|_, window, _| window.zoom_window()))
-                    .child(control("close", Lucide::X).on_click(|_, _, cx| cx.quit())),
+                    // The marked areas are for Windows, which handles these three itself
+                    // (its zoom_window can maximize but not restore)
+                    .child(div().window_control_area(WindowControlArea::Min).child(control("minimize", Lucide::Minus).on_click(|_, window, _| window.minimize_window())))
+                    .child(div().window_control_area(WindowControlArea::Max).child(control("zoom", Lucide::Maximize2).on_click(|_, window, _| window.zoom_window())))
+                    .child(div().window_control_area(WindowControlArea::Close).child(control("close", Lucide::X).on_click(|_, _, cx| cx.quit()))),
             )
     }
 }

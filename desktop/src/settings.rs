@@ -99,7 +99,8 @@ pub type Saved = std::collections::HashMap<String, String>;
 
 /// Where Lupo keeps its settings and its own copy of yt-dlp.
 pub fn app_dir() -> Option<std::path::PathBuf> {
-    let home = std::path::PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("APPDATA"))?);
+    // On Windows a HOME set by Git or MSYS must not move the app folder
+    let home = std::path::PathBuf::from(std::env::var_os(if cfg!(windows) { "APPDATA" } else { "HOME" })?);
     Some(if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Lupo")
     } else if cfg!(windows) {
@@ -459,7 +460,10 @@ impl Lupo {
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(toggle("awake", "keep the computer awake while downloading", s.keep_awake, view.clone(), |this, on| this.settings.keep_awake = on))
+                            // Only macOS has caffeinate; hide the switch where it would do nothing
+                            .when(cfg!(target_os = "macos"), |col| {
+                                col.child(toggle("awake", "keep the computer awake while downloading", s.keep_awake, view.clone(), |this, on| this.settings.keep_awake = on))
+                            })
                             .child(toggle("update", "update yt-dlp when lupo starts", s.update_ytdlp, view, |this, on| this.settings.update_ytdlp = on)),
                         cx,
                     )),
