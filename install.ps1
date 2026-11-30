@@ -110,7 +110,7 @@
               |      v      |
                \    \U/    /
            ____(")_______(")____
-'@ -split "`r?`n" | ForEach-Object { Write-Host "  $_" -ForegroundColor White; Start-Sleep -Milliseconds 30 }
+'@ -split "`r?`n" | ForEach-Object { Write-Host "  $_"; Start-Sleep -Milliseconds 30 }
         Write-Host ''
         if ($env:LUPO_NO_OPEN) {
             Write-Host "  Lupo is ready. Find it in the Start menu."
