@@ -11,11 +11,42 @@ use std::{
 };
 
 use crate::settings::{Settings, subtitle_code};
-use crate::tools::{command, ytdlp};
+use crate::tools::{command, ffmpeg, ytdlp};
 
 const SPONSOR_CATEGORIES: &str = "sponsor,selfpromo,interaction";
 // Single-pass EBU R128 loudness to streaming level (-14 LUFS)
 const LOUDNORM: &str = "ExtractAudio:-af loudnorm=I=-14:TP=-1.5:LRA=11";
+// At most 480 px wide (never scaled up), 12 fps, with a palette made from the clip itself; ffmpeg's
+// default palette bands badly. Ordered dither and redrawing only what changed keep the file small.
+// The quotes keep the comma in min() inside the scale filter (yt-dlp splits these args like a shell).
+const GIF: &str = "VideoConvertor:-an -vf \"fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle\"";
+
+/// Formats yt-dlp can't write: it saves lossless FLAC, then Lupo's ffmpeg converts it.
+/// yt-dlp lists ALAC but drops its own "-acodec alac" and writes AAC. Format -> (extension, ffmpeg encoder).
+pub fn converted(format: &str) -> Option<(&'static str, &'static str)> {
+    match format {
+        "alac" => Some(("m4a", "alac")),
+        "wavpack" => Some(("wv", "wavpack")),
+        "aiff" => Some(("aiff", "pcm_s16be")),
+        _ => None,
+    }
+}
+
+/// Subtitle tracks for an .srt download: the uploader's in that language, else the site's own captions.
+/// Exact names only: "en.*" also matches YouTube's machine translations ("en-de"), one request each.
+pub fn srt_langs(code: &str) -> String {
+    let code = if code == "none" { "en" } else { code };
+    let regional: &[&str] = match code {
+        "en" => &["en-US", "en-GB"],
+        "es" => &["es-419", "es-ES"],
+        "pt" => &["pt-BR", "pt-PT"],
+        "zh" => &["zh-Hans", "zh-Hant", "zh-CN", "zh-TW"],
+        _ => &[],
+    };
+    let mut langs = vec![code.to_string(), format!("{code}-orig")];
+    langs.extend(regional.iter().map(|l| l.to_string()));
+    langs.join(",")
+}
 
 pub struct Request {
     pub url: String,
@@ -24,6 +55,10 @@ pub struct Request {
     pub height: Option<u32>,
     pub format: &'static str,
     pub dir: PathBuf,
+    /// This download's own empty folder. yt-dlp writes only there: in the real folder it would take
+    /// an earlier "x.mp4" or "x.m4a" as already downloaded, convert it to GIF or MP3, then delete it.
+    /// Lupo moves the finished files over (see `deliver`).
+    pub temp: PathBuf,
     /// The dialog's lookup, saved: yt-dlp then skips reading the page again (about 4x faster to start)
     pub info_json: Option<PathBuf>,
 }
@@ -57,11 +92,10 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
         "after_move:@f %(filepath)s",
         "--progress-template",
         "download:@p %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s",
-        "-o",
     ]
     .map(String::from)
     .to_vec();
-    a.push(req.dir.join(format!("{name}.%(ext)s")).to_string_lossy().into_owned());
+    a.extend(["-P".into(), req.temp.to_string_lossy().into_owned(), "-o".into(), format!("{name}.%(ext)s")]);
 
     if s.cookies_from != "none" {
         a.extend(["--cookies-from-browser".into(), s.cookies_from.into()]);
@@ -88,13 +122,32 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
     if req.audio {
         a.push("-x".into());
         if req.format != "original" {
-            a.extend(["--audio-format".into(), req.format.into()]);
+            let target = match req.format {
+                "ogg" => "vorbis",
+                f if converted(f).is_some() => "flac",
+                f => f,
+            };
+            a.extend(["--audio-format".into(), target.into()]);
             a.extend(["--audio-quality".into(), format!("{}K", s.audio_bitrate)]);
             // "original" copies the stream as-is, and ffmpeg can't filter a copied stream
             if s.loudnorm {
                 a.extend(["--postprocessor-args".into(), LOUDNORM.into()]);
             }
         }
+    } else if req.format == "srt" {
+        a.extend(["--skip-download", "--write-subs", "--convert-subs", "srt", "--sub-langs"].map(String::from));
+        match subtitle_code(s.subtitles) {
+            // The uploader's tracks only: every YouTube caption track would be 100+ files
+            "all" => a.push("all,-live_chat".into()),
+            code => {
+                a.push(srt_langs(code));
+                a.push("--write-auto-subs".into());
+            }
+        }
+    } else if req.format == "gif" {
+        let h = req.height.unwrap_or(480).min(480);
+        a.extend(["-f".into(), format!("bv*[height<={h}]/b[height<={h}]/bv*/b")]);
+        a.extend(["--recode-video", "gif", "--postprocessor-args", GIF].map(String::from));
     } else {
         let (vcodec, acodec) = match s.codec {
             "h265" => ("h265", "aac"),
@@ -114,19 +167,24 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
         }
     }
 
+    // A subtitle file or a GIF has nothing to tag, mark or embed
+    let media = !matches!(final_ext, "srt" | "gif");
     match s.sponsorblock {
+        _ if final_ext == "srt" => {}
         "remove" => a.extend(["--sponsorblock-remove".into(), SPONSOR_CATEGORIES.into()]),
         "mark as chapters" => a.extend(["--sponsorblock-mark".into(), SPONSOR_CATEGORIES.into()]),
         _ => {}
     }
     // wav can't hold chapters or cover art; webm can't hold cover art
-    if (s.embed_chapters || s.sponsorblock == "mark as chapters") && final_ext != "wav" {
+    // Converted files keep the tags but not the chapters or cover art
+    let kept = media && converted(final_ext).is_none();
+    if (s.embed_chapters || s.sponsorblock == "mark as chapters") && kept && final_ext != "wav" {
         a.push("--embed-chapters".into());
     }
-    if s.embed_metadata {
+    if s.embed_metadata && media {
         a.push("--embed-metadata".into());
     }
-    if s.embed_thumbnail && !matches!(final_ext, "wav" | "webm") {
+    if s.embed_thumbnail && kept && !matches!(final_ext, "wav" | "webm") {
         a.push("--embed-thumbnail".into());
     }
 
@@ -160,7 +218,7 @@ pub struct Progress {
     pub eta: Option<f64>,
     pub state: State,
     pub thumb: Option<PathBuf>,
-    /// The file yt-dlp is writing; partial files share its name
+    /// Where the finished video goes; an .srt download's file sits next to it
     pub planned: Option<PathBuf>,
     pub live: bool,
 }
@@ -169,6 +227,9 @@ pub type Shared = Arc<Mutex<Progress>>;
 pub type Handle = Arc<Mutex<Option<Child>>>;
 
 pub(crate) const MISSING: &str = "couldn't start the downloader. check your internet connection and restart lupo";
+pub(crate) const CONVERT_FAILED: &str = "couldn't convert the file";
+pub(crate) const SAVE_FAILED: &str = "couldn't save the file in the download folder";
+pub(crate) const NO_SUBTITLES: &str = "this video has no subtitles in that language";
 
 /// Starts yt-dlp on a thread and keeps `shared` up to date. Kill the handle's child to stop it.
 /// A playlist title as one folder name: no path separators, no characters Windows rejects, no ".." escape.
@@ -182,7 +243,8 @@ pub fn safe_folder(name: &str) -> String {
     if cleaned.is_empty() { "playlist".into() } else { cleaned.into() }
 }
 
-pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
+/// yt-dlp writes into the request's temp folder; the finished files then move to `dir`.
+pub fn start(args: Vec<String>, format: &'static str, dir: PathBuf, shared: Shared, keep_awake: bool) -> Handle {
     let handle: Handle = Arc::default();
     shared.lock().unwrap().state = State::Running;
     let mut child = match ytdlp().args(&args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
@@ -240,10 +302,27 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
         }
         let ok = child.lock().unwrap().as_mut().and_then(|c| c.wait().ok()).is_some_and(|s| s.success());
         let errors = stderr.join().unwrap_or_default();
+        // yt-dlp prints no final path when it skips the video; the .srt sits next to where the video would be
+        if ok && format == "srt" {
+            file = shared.lock().unwrap().planned.as_deref().and_then(subtitle_file);
+        }
+        let mut failure = None;
+        if let (true, Some(path), Some((ext, encoder))) = (ok, &file, converted(format)) {
+            file = convert(path, ext, encoder);
+            failure = file.is_none().then_some(CONVERT_FAILED);
+        }
+        if ok && format == "srt" && file.is_none() {
+            failure = Some(NO_SUBTITLES);
+        }
+        if let (true, None, Some(path)) = (ok, failure, &file) {
+            file = deliver(path, &dir);
+            failure = file.is_none().then_some(SAVE_FAILED);
+        }
         let mut p = shared.lock().unwrap();
         p.state = match (&p.state, ok, file) {
             (State::Stopped, ..) => State::Stopped,
             (State::Paused, ..) => State::Paused,
+            _ if failure.is_some() => State::Failed(failure.unwrap_or_default().into()),
             (_, true, Some(file)) => {
                 p.total = std::fs::metadata(&file).ok().map(|m| m.len() as f64);
                 State::Done(file)
@@ -252,6 +331,53 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
         };
     });
     handle
+}
+
+/// The newest "<video name>.<lang>.srt" next to `planned` ("<video name>.mp4").
+fn subtitle_file(planned: &Path) -> Option<PathBuf> {
+    let stem = format!("{}.", planned.file_stem()?.to_str()?);
+    fs::read_dir(planned.parent()?)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&stem) && n.ends_with(".srt")))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .map(|e| e.path())
+}
+
+/// Moves everything the download left in its temp folder (the file, and a thumbnail or another
+/// subtitle file next to it) into `dir`, replacing files of the same name, then removes the folder.
+fn deliver(file: &Path, dir: &Path) -> Option<PathBuf> {
+    let temp = file.parent()?;
+    fs::create_dir_all(dir).ok()?;
+    for entry in fs::read_dir(temp).ok()?.flatten() {
+        let to = dir.join(entry.file_name());
+        // rename can't cross drives (an external disk, a network folder)
+        if fs::rename(entry.path(), &to).is_err() {
+            fs::copy(entry.path(), &to).ok()?;
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let _ = fs::remove_dir(temp);
+    Some(dir.join(file.file_name()?))
+}
+
+/// FLAC from yt-dlp to ALAC, AIFF or WavPack next to it, keeping the tags. The FLAC goes afterwards.
+fn convert(source: &Path, ext: &str, encoder: &str) -> Option<PathBuf> {
+    let target = source.with_extension(ext);
+    let ok = ffmpeg()
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(["-map", "0:a", "-map_metadata", "0", "-c:a", encoder])
+        .arg(&target)
+        .stdin(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        let _ = fs::remove_file(&target);
+        return None;
+    }
+    let _ = fs::remove_file(source);
+    Some(target)
 }
 
 pub fn stop(handle: &Handle, shared: &Shared) {
@@ -271,19 +397,16 @@ fn halt(handle: &Handle, shared: &Shared, state: State) {
     }
 }
 
-/// Stops and deletes the partial files.
-pub fn cancel(handle: &Handle, shared: &Shared) {
+/// Stops and deletes the partial files: all of them live in the download's own temp folder.
+pub fn cancel(handle: &Handle, shared: &Shared, temp: PathBuf) {
     stop(handle, shared);
-    let planned = shared.lock().unwrap().planned.clone();
     let handle = handle.clone();
     thread::spawn(move || {
         // Wait for yt-dlp to exit so it can't write the files again
         if let Some(child) = handle.lock().unwrap().as_mut() {
             let _ = child.wait();
         }
-        if let Some(planned) = planned {
-            remove_partials(&planned);
-        }
+        let _ = fs::remove_dir_all(temp);
     });
 }
 
@@ -295,30 +418,6 @@ pub fn stop_and_save(handle: &Handle) {
         // ponytail: a child without a console can't get Ctrl+C on Windows; the menu disables this there
         #[cfg(windows)]
         let _ = child.kill();
-    }
-}
-
-/// yt-dlp's leftovers next to `planned` ("x.mp4"): "x.mp4.part", "x.mp4.ytdl", "x.f137.mp4.part-Frag3",
-/// and unmerged "x.f137.mp4". A finished "x.mp4" or another video's "x.y.mp4.part" is left alone.
-fn remove_partials(planned: &Path) {
-    let (Some(dir), Some(stem), Some(ext)) = (
-        planned.parent(),
-        planned.file_stem().and_then(|s| s.to_str()),
-        planned.extension().and_then(|s| s.to_str()),
-    ) else {
-        return;
-    };
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else { continue };
-        let format_file = rest
-            .strip_prefix('f')
-            .and_then(|r| r.split_once('.'))
-            .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
-        let partial = rest.strip_prefix(ext).is_some_and(|r| r.starts_with(".part") || r == ".ytdl");
-        if partial || format_file {
-            let _ = fs::remove_file(entry.path());
-        }
     }
 }
 
@@ -354,6 +453,11 @@ pub fn friendly(stderr: &str) -> String {
 /// because the JSON can hold the browser cookies used for the lookup.
 pub fn info_dir() -> Option<PathBuf> {
     Some(crate::settings::app_dir()?.join("info"))
+}
+
+/// Partial files of this run's downloads, one folder each; cleared on start like `info_dir`.
+pub fn partial_dir() -> PathBuf {
+    crate::settings::app_dir().unwrap_or_else(std::env::temp_dir).join("partial")
 }
 
 fn is_web(url: &str) -> bool {
@@ -509,7 +613,7 @@ mod tests {
     use super::*;
 
     fn req(audio: bool, format: &'static str) -> Request {
-        Request { url: "--exec=evil".into(), audio, height: Some(720), format, dir: "/tmp".into(), info_json: None }
+        Request { url: "--exec=evil".into(), audio, height: Some(720), format, dir: "/tmp".into(), temp: "/tmp/t".into(), info_json: None }
     }
 
     #[test]
@@ -535,22 +639,20 @@ mod tests {
         let fast = args(&req(false, "mp4"), &Settings { speed_limit: "5 MB/s", fragments: "4", ip_version: "ipv4", file_date: "upload date", ..Default::default() });
         assert!(fast.contains(&"5M".into()) && fast.contains(&"4".into()) && fast.contains(&"--force-ipv4".into()));
         assert!(!fast.contains(&"--no-mtime".into()) && args(&req(false, "mp4"), &Settings::default()).contains(&"--no-mtime".into()));
-    }
 
-    #[test]
-    fn partials() {
-        let dir = std::env::temp_dir().join("lupo-partials-test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let names = ["x.mp4.part", "x.mp4.ytdl", "x.f137.mp4.part-Frag3", "x.f140.m4a", "x.mp4", "x.y.mp4.part", "x.final.mp4", "xx.mp4.part"];
-        for n in names {
-            fs::write(dir.join(n), "").unwrap();
-        }
-        remove_partials(&dir.join("x.mp4"));
-        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        left.sort();
-        assert_eq!(left, ["x.final.mp4", "x.mp4", "x.y.mp4.part", "xx.mp4.part"]);
-        fs::remove_dir_all(&dir).unwrap();
+        // Formats yt-dlp names differently, or can't write and Lupo converts afterwards
+        let all = Settings { embed_thumbnail: true, embed_metadata: true, embed_chapters: true, ..Default::default() };
+        assert!(args(&req(true, "ogg"), &all).contains(&"vorbis".into()));
+        let wv = args(&req(true, "wavpack"), &all);
+        assert!(wv.contains(&"flac".into()) && !wv.contains(&"--embed-thumbnail".into()) && converted("wavpack") == Some(("wv", "wavpack")));
+        let srt = args(&req(false, "srt"), &all);
+        assert!(srt.contains(&"--skip-download".into()) && srt.contains(&"en,en-orig,en-US,en-GB".into()) && srt.contains(&"--write-auto-subs".into()));
+        assert!(!srt.iter().any(|a| a.starts_with("--embed") || a.starts_with("--sponsorblock") || a == "-f"));
+        let every = args(&req(false, "srt"), &Settings { subtitles: "all", ..Default::default() });
+        assert!(every.contains(&"all,-live_chat".into()) && !every.contains(&"--write-auto-subs".into()));
+        let gif = args(&req(false, "gif"), &all);
+        assert!(gif.contains(&"bv*[height<=480]/b[height<=480]/bv*/b".into()) && gif.contains(&GIF.into()));
+        assert!(!gif.iter().any(|a| a.starts_with("--embed") || a == "--merge-output-format"));
     }
 
     #[test]
@@ -603,19 +705,33 @@ fn real_download() {
     let dir = std::env::temp_dir().join("lupo-test");
     std::fs::remove_dir_all(&dir).ok(); // an existing file is skipped without progress
     std::fs::create_dir_all(&dir).unwrap();
-    for (audio, format) in [(false, "mp4"), (true, "mp3")] {
-        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio, height: Some(360), format, dir: dir.clone(), info_json: None };
+    // format, extension, codec ffmpeg reports for the file
+    let formats = [
+        (false, "mp4", "mp4", "h264"),
+        (true, "mp3", "mp3", "mp3"),
+        (true, "ogg", "ogg", "vorbis"),
+        (true, "alac", "m4a", "alac"),
+        (true, "aiff", "aiff", "pcm_s16be"),
+        (true, "wavpack", "wv", "wavpack"),
+        (false, "gif", "gif", "gif"),
+        (false, "srt", "srt", "subrip"),
+    ];
+    for (audio, format, ext, codec) in formats {
+        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio, height: Some(360), format, dir: dir.clone(), temp: dir.join(format!(".t-{format}")), info_json: None };
         let job = Shared::default();
-        let _child = start(args(&req, &Settings::default()), job.clone(), false);
+        let _child = start(args(&req, &Settings::default()), req.format, dir.clone(), job.clone(), false);
         let mut seen_progress = false;
         loop {
             thread::sleep(std::time::Duration::from_millis(200));
             let p = job.lock().unwrap();
-            seen_progress |= p.done > 0.;
+            seen_progress |= p.done > 0. || format == "srt"; // subtitles alone report no progress
             match &p.state {
                 State::Done(file) => {
-                    assert!(file.extension().unwrap() == format && file.exists() && seen_progress);
+                    assert!(file.extension().unwrap() == ext && file.exists() && seen_progress, "{format}: {file:?}");
                     assert_eq!(p.title, "Me at the zoo");
+                    let probe = crate::tools::ffmpeg().arg("-i").arg(file).output().unwrap();
+                    let probe = String::from_utf8_lossy(&probe.stderr);
+                    assert!(probe.contains(&format!(": {codec}")), "{format}: {probe}");
                     println!("{} {:?} {:?}s", file.display(), p.total, p.seconds);
                     break;
                 }
@@ -624,6 +740,10 @@ fn real_download() {
             }
         }
     }
+    // The GIF's source video has the MP4's name: it must not reuse or delete the MP4
+    assert!(dir.join("Me at the zoo.mp4").exists() && dir.join("Me at the zoo.gif").exists());
+    // Each download's temp folder is gone once its files moved over
+    assert!(fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".t")));
     let Ok(Fetched::Video(info)) = lookup("https://www.youtube.com/watch?v=jNQXAC9IVRw", "none") else { panic!("not a video") };
     assert!(info.qualities.iter().any(|q| q.0 == 240), "{:?}", info.qualities);
     assert!(info.thumb.is_some_and(|p| p.metadata().unwrap().len() > 1000));
@@ -637,9 +757,9 @@ fn real_download() {
     let mut took = Vec::new();
     for info_json in [None, Some(saved)] {
         std::fs::remove_dir_all(&dir).ok();
-        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio: false, height: Some(240), format: "mp4", dir: dir.clone(), info_json };
+        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio: false, height: Some(240), format: "mp4", dir: dir.clone(), temp: dir.join(".t"), info_json };
         let (job, t) = (Shared::default(), std::time::Instant::now());
-        let _child = start(args(&req, &Settings::default()), job.clone(), false);
+        let _child = start(args(&req, &Settings::default()), req.format, dir.clone(), job.clone(), false);
         loop {
             thread::sleep(std::time::Duration::from_millis(50));
             match &job.lock().unwrap().state {
@@ -663,17 +783,19 @@ mod properties {
     use super::*;
     use crate::check::{Rng, cases};
 
-    const FORMATS: [&str; 10] = ["mp4", "mkv", "webm", "mov", "mp3", "m4a", "opus", "flac", "wav", "original"];
+    const AUDIO: [&str; 10] = ["mp3", "m4a", "opus", "ogg", "flac", "alac", "wav", "aiff", "wavpack", "original"];
+    const FORMATS: [&str; 16] = ["mp4", "mkv", "webm", "mov", "gif", "srt", "mp3", "m4a", "opus", "ogg", "flac", "alac", "wav", "aiff", "wavpack", "original"];
 
     fn request(rng: &mut Rng) -> Request {
         let url = if rng.coin() { format!("--{}", rng.string(20)) } else { format!("https://{}", rng.string(30)) };
         let format = *rng.pick(&FORMATS);
         Request {
             url,
-            audio: matches!(format, "mp3" | "m4a" | "opus" | "flac" | "wav" | "original"),
+            audio: AUDIO.contains(&format),
             height: [None, Some(360), Some(1080), Some(4320)][rng.below(4)],
             format,
             dir: PathBuf::from(format!("/tmp/{}", rng.string(10))),
+            temp: PathBuf::from(format!("/tmp/t/{}", rng.below(99))),
             info_json: rng.coin().then(|| PathBuf::from(format!("/tmp/{}.json", rng.string(8)))),
         }
     }
@@ -707,11 +829,12 @@ mod properties {
             let (req, s) = (request(rng), crate::settings::random(rng));
             let a = args(&req, &s);
             let has = |f: &str| a.iter().any(|x| x == f);
-            if matches!(req.format, "webm" | "wav") {
+            // Converted files, GIFs and subtitle files have nowhere to keep cover art or chapters
+            if matches!(req.format, "webm" | "wav" | "gif" | "srt") || converted(req.format).is_some() {
                 assert!(!has("--embed-thumbnail"), "{}", req.format);
             }
-            if req.format == "wav" {
-                assert!(!has("--embed-chapters"));
+            if matches!(req.format, "wav" | "gif" | "srt") || converted(req.format).is_some() {
+                assert!(!has("--embed-chapters"), "{}", req.format);
             }
             if req.format == "original" {
                 assert!(!has(LOUDNORM) && !has("--audio-format"));
@@ -719,7 +842,9 @@ mod properties {
             // Only the URL, the output path and the lookup path carry outside text; every other
             // value comes from the tables
             let outside = |x: &String| {
-                *x == req.url || x.starts_with(&*req.dir.to_string_lossy()) || req.info_json.as_ref().is_some_and(|j| *x == j.to_string_lossy())
+                *x == req.url
+                    || *x == req.temp.to_string_lossy()
+                    || req.info_json.as_ref().is_some_and(|j| *x == j.to_string_lossy())
             };
             assert!(a.iter().filter(|x| !outside(x)).all(|x| !x.contains(['\n', '\r', '\0'])));
         });
@@ -790,47 +915,4 @@ mod properties {
         });
     }
 
-    /// Cancel deletes only this download's leftovers: never the finished file, never a file
-    /// of a video whose title merely starts the same way.
-    #[test]
-    fn cancel_keeps_other_files() {
-        let root = std::env::temp_dir().join("lupo-partials-property");
-        cases(300, |rng| {
-            let _ = fs::remove_dir_all(&root);
-            fs::create_dir_all(&root).unwrap();
-            // Only characters every system allows in a file name, which is all yt-dlp writes
-            let file_safe = |s: String| s.chars().filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c)).collect::<String>();
-            let stem = file_safe(rng.string(12));
-            let stem = if stem.trim_matches('.').is_empty() { "x".to_string() } else { stem };
-            let ext = *rng.pick(&["mp4", "webm", "mkv", "m4a"]);
-            let ours = [
-                format!("{stem}.{ext}.part"),
-                format!("{stem}.{ext}.ytdl"),
-                format!("{stem}.f{}.{ext}.part-Frag{}", rng.below(400), rng.below(9)),
-                format!("{stem}.f{}.m4a", rng.below(400)),
-            ];
-            let other_stem = format!("{stem}.{}", file_safe(rng.string(6)));
-            let keep = [
-                format!("{stem}.{ext}"),
-                format!("{other_stem}.{ext}.part"),
-                format!("{stem}x.{ext}.part"),
-                format!("{stem}.{ext}.part.mine"),
-            ];
-            for name in ours.iter().chain(&keep) {
-                fs::write(root.join(name), "").unwrap_or_else(|e| panic!("can't create {name:?}: {e}"));
-            }
-            remove_partials(&root.join(format!("{stem}.{ext}")));
-            for name in &ours {
-                assert!(!root.join(name).exists(), "left {name:?}");
-            }
-            for name in &keep {
-                // Skip names the stem makes ambiguous: "<stem>.<other>" can itself look like ours
-                let looks_ours = name.strip_prefix(&format!("{stem}.")).is_some_and(|r| r.starts_with('f') || r.starts_with(ext));
-                if !looks_ours {
-                    assert!(root.join(name).exists(), "deleted {name:?}");
-                }
-            }
-        });
-        let _ = fs::remove_dir_all(&root);
-    }
 }

@@ -153,11 +153,22 @@ VIDEO_CODECS = {
     "vp9": ("vp9", "opus", "webm/mkv"),
 }
 CONTAINERS = {"mp4": "mp4/mkv", "webm": "webm/mkv", "mkv": "mkv"}
-AUDIO_FORMATS = {"mp3", "m4a", "opus", "flac", "wav", "best"}
+# "ogg" is Vorbis, "alac" is Apple Lossless in .m4a
+AUDIO_FORMATS = {"mp3", "m4a", "opus", "ogg", "flac", "alac", "wav", "aiff", "wavpack", "best"}
+# yt-dlp can't write these: it saves lossless FLAC, then ffmpeg converts it. Format -> (extension, encoder).
+# yt-dlp lists ALAC but drops its own "-acodec alac" and writes AAC.
+CONVERTED = {"alac": ("m4a", "alac"), "wavpack": ("wv", "wavpack"), "aiff": ("aiff", "pcm_s16be")}
+# Video "containers" that aren't one: a silent 480 px clip, or the subtitles alone
+# At most 480 px wide (never scaled up), 12 fps, with a palette from the clip itself. The quotes keep the
+# comma in min() inside the scale filter (yt-dlp splits these args like a shell).
+GIF = "VideoConvertor:-an -vf \"fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle\""
+# Exact track names for an .srt download: "en.*" also matches YouTube's machine translations ("en-de")
+REGIONAL_SUBS = {"en": ["en-US", "en-GB"], "es": ["es-419", "es-ES"], "pt": ["pt-BR", "pt-PT"], "zh": ["zh-Hans", "zh-Hant", "zh-CN", "zh-TW"]}
 AUDIO_BITRATES = {"320", "256", "192", "128", "96"}
 # Thumbnails can't be embedded into these, and yt-dlp fails the whole download if asked to.
-NO_THUMBNAIL = {"wav", "webm"}
-NO_CHAPTERS = {"wav"}
+# Converted files (CONVERTED) keep the tags but lose chapters and cover art too
+NO_THUMBNAIL = {"wav", "webm", "alac", "aiff", "wavpack"}
+NO_CHAPTERS = {"wav", "alac", "aiff", "wavpack"}
 SPONSORBLOCK = {"off", "mark", "remove"}
 SPONSOR_CATEGORIES = "sponsor,selfpromo,interaction"
 FILENAME_STYLES = {"title", "uploader"}
@@ -187,7 +198,7 @@ def clean_options(raw):
     opts = dict(DEFAULT_OPTIONS)
     allowed = {
         "codec": VIDEO_CODECS,
-        "container": {"auto", *CONTAINERS},
+        "container": {"auto", "gif", "srt", *CONTAINERS},
         "audio_format": AUDIO_FORMATS,
         "audio_bitrate": AUDIO_BITRATES,
         "sponsorblock": SPONSORBLOCK,
@@ -215,11 +226,24 @@ def build_command(url, out_template, audio, height, opts):
     if audio:
         cmd += ["-x"]
         if opts["audio_format"] != "best":
-            cmd += ["--audio-format", opts["audio_format"], "--audio-quality", opts["audio_bitrate"] + "K"]
+            target = {"ogg": "vorbis"}.get(opts["audio_format"], "flac" if opts["audio_format"] in CONVERTED else opts["audio_format"])
+            cmd += ["--audio-format", target, "--audio-quality", opts["audio_bitrate"] + "K"]
             # "best" copies the stream as-is, and ffmpeg can't filter a copied stream
             if opts["loudnorm"]:
                 cmd += ["--postprocessor-args", LOUDNORM]
         final_ext = opts["audio_format"]
+    elif opts["container"] == "srt":
+        final_ext = "srt"
+        cmd += ["--skip-download", "--write-subs", "--convert-subs", "srt", "--sub-langs"]
+        if opts["subtitles"] == "all":
+            cmd += ["all,-live_chat"]  # the uploader's tracks only; YouTube's captions are 100+ files
+        else:
+            code = "en" if opts["subtitles"] == "none" else opts["subtitles"]
+            cmd += [",".join([code, code + "-orig", *REGIONAL_SUBS.get(code, [])]), "--write-auto-subs"]
+    elif opts["container"] == "gif":
+        final_ext = "gif"
+        h = min(height or 480, 480)
+        cmd += ["-f", f"bv*[height<={h}]/b[height<={h}]/bv*/b", "--recode-video", "gif", "--postprocessor-args", GIF]
     else:
         vcodec, acodec, auto_container = VIDEO_CODECS[opts["codec"]]
         res = f"res:{height}" if height else "res"
@@ -234,6 +258,9 @@ def build_command(url, out_template, audio, height, opts):
             langs = "all" if opts["subtitles"] == "all" else opts["subtitles"] + ".*"
             cmd += ["--embed-subs", "--sub-langs", langs + ",-live_chat"]
 
+    if final_ext in ("srt", "gif"):  # nothing to tag, mark or embed
+        cmd += ["--", url]
+        return cmd
     if opts["sponsorblock"] == "remove":
         cmd += ["--sponsorblock-remove", SPONSOR_CATEGORIES]
     elif opts["sponsorblock"] == "mark":
@@ -277,8 +304,24 @@ def run_download(job_id, url, audio, height, opts):
             chosen = next((f for f in files if not f.endswith(".part")), "")
         if not chosen:
             job["status"] = "error"
-            job["error"] = "Download completed but no file was found"
+            subs_only = not audio and opts["container"] == "srt"
+            job["error"] = "This video has no subtitles in that language" if subs_only else "Download completed but no file was found"
             return
+
+        if audio and opts["audio_format"] in CONVERTED:
+            ext, encoder = CONVERTED[opts["audio_format"]]
+            target = os.path.splitext(chosen)[0] + "." + ext
+            converted = subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", chosen, "-map", "0:a", "-map_metadata", "0", "-c:a", encoder, target],
+                capture_output=True, text=True, timeout=300,
+            )
+            if converted.returncode != 0:
+                print(f"ffmpeg failed for {url}:\n{converted.stderr}", flush=True)
+                job["status"] = "error"
+                job["error"] = "Couldn't convert the file"
+                return
+            files.append(target)
+            chosen = target
 
         for f in files:
             if f != chosen:

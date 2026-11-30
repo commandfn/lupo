@@ -1,3 +1,10 @@
+## 0.1.4
+
+[+] New formats: OGG, ALAC, AIFF, WavPack, GIF and SRT subtitles
+[+] Status bar under the list: downloads, speed and time left
+[\~] A GIF or MP3 no longer deletes a video of the same name
+[\~] The open button has its own icon
+
 ## 0.1.3
 
 [+] Cmd+V (Ctrl+V on Windows and Linux) pastes links, like paste link

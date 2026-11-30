@@ -185,6 +185,10 @@ jobs:
           for image in ubuntu:22.04 debian:12; do
             echo "== $image"
             docker run --rm -v "$PWD:/pkg:ro" "$image" sh -ec '
+              # x64 runners often can't reach archive.ubuntu.com; Azure keeps a mirror next to them
+              if [ -f /etc/apt/sources.list ]; then
+                sed -i "s#http://archive.ubuntu.com#http://azure.archive.ubuntu.com#; s#http://security.ubuntu.com#http://azure.archive.ubuntu.com#" /etc/apt/sources.list
+              fi
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /pkg/lupo-linux-${{ matrix.arch }}.deb >/dev/null
               ! ldd /usr/bin/lupo | grep "not found"

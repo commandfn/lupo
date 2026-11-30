@@ -108,15 +108,22 @@ enum Page {
 
 const KINDS: [&str; 2] = ["video", "audio"];
 const QUALITIES: [&str; 8] = ["best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p"];
-const VIDEO_FORMATS: [&str; 3] = ["mp4", "webm", "mkv"];
-const AUDIO_FORMATS: [&str; 6] = ["mp3", "m4a", "opus", "flac", "wav", "original"];
+// "gif" is a silent 480 px clip; "srt" is the subtitles alone
+const VIDEO_FORMATS: [&str; 5] = ["mp4", "webm", "mkv", "gif", "srt"];
+// "ogg" is Vorbis; "alac" is Apple Lossless in .m4a; "aiff" and "wavpack" are converted by Lupo
+const AUDIO_FORMATS: [&str; 10] = ["mp3", "m4a", "opus", "ogg", "flac", "alac", "wav", "aiff", "wavpack", "original"];
+
+/// No bitrate to pick: the sound is kept exactly.
+fn lossless(format: &str) -> bool {
+    matches!(format, "flac" | "alac" | "wav" | "aiff" | "wavpack")
+}
 const TABS: [&str; 4] = ["all", "video", "audio", "playlists"];
 const SORTS: [&str; 4] = ["newest", "oldest", "title", "size"];
 
 /// Values and labels shown through `t`, for the translation test.
 #[cfg(test)]
 pub(crate) fn translated_choices() -> Vec<&'static str> {
-    let labels = ["download", "quality", "format", "sort", "best", "original", "setting up lupo", "updating lupo", "updating dependencies"];
+    let labels = ["download", "quality", "format", "sort", "best", "original", "lossless", "subtitles", "setting up lupo", "updating lupo", "updating dependencies"];
     KINDS.into_iter().chain(TABS).chain(SORTS).chain(labels).collect()
 }
 
@@ -147,6 +154,9 @@ struct Item {
     /// Name of the playlist this came from
     playlist: Option<SharedString>,
     args: Vec<String>,
+    /// Where the file goes, and this download's own folder for its partial files
+    dir: PathBuf,
+    temp: PathBuf,
     job: Shared,
     child: Option<Handle>,
     /// The finished toast was shown
@@ -212,6 +222,8 @@ impl Lupo {
         if let Some(dir) = download::info_dir() {
             let _ = std::fs::remove_dir_all(dir);
         }
+        // Partial files of the last run: its list is gone, so nothing can continue them
+        let _ = std::fs::remove_dir_all(download::partial_dir());
         let pick = |key, choices: &[&'static str], default| settings::pick(&saved, key, choices, default);
         let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default());
         i18n::set(pick("language", &i18n::LANGUAGES, "english"));
@@ -351,7 +363,7 @@ impl Lupo {
             if running >= limit {
                 break;
             }
-            item.child = Some(download::start(item.args.clone(), item.job.clone(), self.settings.keep_awake));
+            item.child = Some(download::start(item.args.clone(), item.ext, item.dir.clone(), item.job.clone(), self.settings.keep_awake));
             running += 1;
         }
     }
@@ -366,6 +378,11 @@ impl Lupo {
         info_json: Option<PathBuf>,
         playlist: Option<SharedString>,
     ) {
+        // Two copies at once write the same file names and break each other
+        if self.items.iter().any(|i| i.url == url && !i.finished()) {
+            self.notify(false, Mark::Info, t("already downloading"), url);
+            return;
+        }
         let job = Shared::default();
         job.lock().unwrap().thumb = thumb;
         let audio = kind == Kind::Audio;
@@ -374,22 +391,28 @@ impl Lupo {
             Some(name) if self.settings.playlist_folder => self.save_to.join(download::safe_folder(name)),
             _ => self.save_to.clone(),
         };
-        let mut req = download::Request { url: url.clone(), audio, height, format, dir, info_json: None };
+        self.next_id += 1;
+        let temp = download::partial_dir().join(self.next_id.to_string());
+        let mut req = download::Request { url: url.clone(), audio, height, format, dir, temp, info_json: None };
         let url_args = download::args(&req, &self.settings);
         req.info_json = info_json;
-        self.next_id += 1;
         self.items.insert(
             0,
             Item {
                 quality: match (audio, height) {
                     (true, _) if format == "original" => "original".into(),
+                    (true, _) if lossless(format) => "lossless".into(),
                     (true, _) => format!("{} kbps", self.settings.audio_bitrate),
+                    (false, _) if format == "srt" => "subtitles".into(),
+                    (false, h) if format == "gif" => format!("{}p", h.unwrap_or(480).min(480)),
                     (false, Some(h)) => format!("{h}p"),
                     (false, None) => "best".into(),
                 },
                 ext: format,
                 playlist,
                 args: download::args(&req, &self.settings),
+                dir: req.dir,
+                temp: req.temp,
                 url_args,
                 id: self.next_id,
                 url,
@@ -831,7 +854,7 @@ impl Lupo {
         } else if let Some(path) = done_file.clone() {
             Button::new(("open", ix))
                 .outline()
-                .icon(Lucide::Play)
+                .icon(Lucide::ExternalLink)
                 .label(t("open"))
                 .min_w(px(140.))
                 .on_click(move |_, _, _| open(&path))
@@ -1015,7 +1038,7 @@ impl Lupo {
                 self.items.remove(ix);
                 return;
             }
-            ("cancel", Some(child)) => download::cancel(child, &item.job),
+            ("cancel", Some(child)) => download::cancel(child, &item.job, item.temp.clone()),
             ("stop", Some(child)) => download::stop(child, &item.job),
             ("pause", Some(child)) => download::pause(child, &item.job),
             ("stop and save", Some(child)) => download::stop_and_save(child),
@@ -1042,6 +1065,7 @@ impl Lupo {
             _ => {}
         }
         let rows: Vec<_> = ixs.into_iter().map(|ix| self.row(ix, &self.items[ix], cx).into_any_element()).collect();
+        let status = self.status_bar(cx);
         div()
             .size_full()
             .flex()
@@ -1106,6 +1130,64 @@ impl Lupo {
                         )
                     }),
             )
+            .children(status)
+    }
+
+    /// The bar under the list while anything is queued, running or paused: how many, and all of them as one.
+    fn status_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (mut active, mut running, mut done, mut total, mut speed) = (0, 0, 0., 0., 0.);
+        for item in &self.items {
+            let job = item.job.lock().unwrap();
+            match job.state {
+                State::Queued => active += 1,
+                State::Running | State::Paused => {
+                    active += 1;
+                    done += job.done;
+                    total += job.total.unwrap_or(0.);
+                    if matches!(job.state, State::Running) {
+                        running += 1;
+                        speed += job.speed.unwrap_or(0.);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if active == 0 {
+            return None;
+        }
+        let paused = running == 0 && self.items.iter().all(|i| !matches!(i.job.lock().unwrap().state, State::Queued));
+        let mut numbers = Vec::new();
+        if total > 0. {
+            numbers.push(format!("{:.0}% · {}", done / total * 100., tf("{} of {}", &[&bytes(done), &bytes(total)])));
+        }
+        if !paused {
+            numbers.push(format!("{}/s", bytes(speed)));
+            if speed > 0. && total > done {
+                numbers.push(time_left((total - done) / speed));
+            }
+        }
+        let theme = cx.theme();
+        let percent = if total > 0. { (done / total).clamp(0., 1.) as f32 } else { 0. };
+        Some(
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(theme.border)
+                .child(div().h(px(2.)).w_full().bg(theme.secondary).child(div().h_full().w(relative(percent)).bg(theme.foreground)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_4()
+                        .py_2()
+                        .text_xs()
+                        .child(Icon::new(if paused { Lucide::Pause } else { Lucide::Download }).with_size(px(14.)))
+                        .child(if paused { t("all paused").to_string() } else { tf("{} downloading", &[&active]) })
+                        .child(div().flex_1())
+                        .child(div().text_color(theme.muted_foreground).child(numbers.join(" · "))),
+                ),
+        )
     }
 
     /// Flat title bar: drag area plus minimize, zoom and close.

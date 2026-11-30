@@ -79,6 +79,11 @@ fn on_path(program: &str) -> Option<PathBuf> {
 }
 
 /// yt-dlp with Lupo's ffmpeg and Deno, falling back to the computer's own.
+/// ffmpeg for Lupo's own conversions (WavPack, AIFF), from the same place yt-dlp gets it.
+pub fn ffmpeg() -> Command {
+    command(binary("ffmpeg", &format!("ffmpeg{EXE}")).or_else(|| on_path("ffmpeg")).unwrap_or("ffmpeg".into()))
+}
+
 pub fn ytdlp() -> Command {
     let mut cmd = command(binary("yt-dlp", YTDLP).or_else(|| on_path("yt-dlp")).unwrap_or("yt-dlp".into()));
     if let Some(ffmpeg) = binary("ffmpeg", &format!("ffmpeg{EXE}")) {

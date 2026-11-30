@@ -1105,6 +1105,12 @@
       flex: 1 1 0;
       min-width: 70px;
     }
+    /* Ten audio formats: two even rows instead of seven and a stretched three */
+    .seg.seg-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+    }
+    .seg.seg-grid label { min-width: 0; }
     .seg input {
       position: absolute;
       opacity: 0;
@@ -1648,8 +1654,12 @@ quality comes first: if you pick 4k and h264, you get 4k in another codec. if a 
               <label><input type="radio" name="container" value="mp4"><span>mp4</span></label>
               <label><input type="radio" name="container" value="webm"><span>webm</span></label>
               <label><input type="radio" name="container" value="mkv"><span>mkv</span></label>
+              <label><input type="radio" name="container" value="gif"><span>gif</span></label>
+              <label><input type="radio" name="container" value="srt"><span>srt</span></label>
             </div>
-            <p class="setting-hint">auto picks mp4 for h264 and h265, and webm for av1 and vp9. used when joining separate video and audio streams, which is how youtube delivers them. if the streams don't fit the container, mkv is used instead.</p>
+            <p class="setting-hint">auto picks mp4 for h264 and h265, and webm for av1 and vp9. used when joining separate video and audio streams, which is how youtube delivers them. if the streams don't fit the container, mkv is used instead.
+gif: a silent clip, 480 px wide at most.
+srt: only the subtitles, in the language below (english if none is picked).</p>
           </fieldset>
 
           <fieldset class="setting">
@@ -1695,16 +1705,20 @@ the video id is sent to sponsor.ajay.app to look them up.</p>
         <section class="settings-panel" data-panel="audio" hidden>
           <fieldset class="setting">
             <legend>audio format</legend>
-            <div class="seg">
+            <div class="seg seg-grid">
               <label><input type="radio" name="audio_format" value="mp3"><span>mp3</span></label>
               <label><input type="radio" name="audio_format" value="m4a"><span>m4a</span></label>
               <label><input type="radio" name="audio_format" value="opus"><span>opus</span></label>
+              <label><input type="radio" name="audio_format" value="ogg"><span>ogg</span></label>
               <label><input type="radio" name="audio_format" value="flac"><span>flac</span></label>
+              <label><input type="radio" name="audio_format" value="alac"><span>alac</span></label>
               <label><input type="radio" name="audio_format" value="wav"><span>wav</span></label>
+              <label><input type="radio" name="audio_format" value="aiff"><span>aiff</span></label>
+              <label><input type="radio" name="audio_format" value="wavpack"><span>wavpack</span></label>
               <label><input type="radio" name="audio_format" value="best"><span>original</span></label>
             </div>
-            <p class="setting-hint">mp3 and m4a play anywhere. opus is the smallest at the same quality.
-flac and wav are lossless copies of audio that was already compressed by the site, so the files get bigger but don't sound better.
+            <p class="setting-hint">mp3 and m4a play anywhere. opus is the smallest at the same quality. ogg is vorbis.
+flac, alac (apple lossless), wav, aiff and wavpack are lossless copies of audio that was already compressed by the site, so the files get bigger but don't sound better.
 original keeps the audio exactly as the site sent it, with no re-encoding.</p>
           </fieldset>
 
@@ -1717,7 +1731,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
               <label><input type="radio" name="audio_bitrate" value="128"><span>128kbps</span></label>
               <label><input type="radio" name="audio_bitrate" value="96"><span>96kbps</span></label>
             </div>
-            <p class="setting-hint">used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have. off for flac, wav and original.</p>
+            <p class="setting-hint">used when converting to mp3, m4a, opus or ogg. a higher bitrate can't add detail the source doesn't have. off for lossless formats and original.</p>
           </fieldset>
 
           <fieldset class="setting" id="loudnessField">
@@ -1861,6 +1875,9 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
     })();
 
     let currentFormat = 'auto';
+    // Formats with a bitrate to pick, and file extensions that differ from the format's name
+    const LOSSY = ['mp3', 'm4a', 'opus', 'ogg'];
+    const AUDIO_EXT = { best: 'opus', alac: 'm4a', wavpack: 'wv' };
     let cardData = [];
 
     // Settings: kept in localStorage, sent with every download, checked again by the server
@@ -1898,12 +1915,12 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
         if (typeof value === 'boolean') field.checked = value;
         else field.value = value;
       }
-      document.getElementById('bitrateField').disabled = ['flac', 'wav', 'best'].includes(settings.audio_format);
+      document.getElementById('bitrateField').disabled = !LOSSY.includes(settings.audio_format);
       document.getElementById('loudnessField').disabled = settings.audio_format === 'best';
       const name = settings.filename === 'uploader' ? 'Rick Astley - Never Gonna Give You Up' : 'Never Gonna Give You Up';
       const videoExt = settings.container !== 'auto' ? settings.container : (['av1', 'vp9'].includes(settings.codec) ? 'webm' : 'mp4');
       document.getElementById('videoNamePreview').textContent = `${name}.${videoExt}`;
-      document.getElementById('audioNamePreview').textContent = `${name}.${settings.audio_format === 'best' ? 'opus' : settings.audio_format}`;
+      document.getElementById('audioNamePreview').textContent = `${name}.${AUDIO_EXT[settings.audio_format] || settings.audio_format}`;
     }
 
     function saveSettings() {
@@ -2275,7 +2292,7 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       // Video: one quality dropdown. Audio: say what file the settings will produce.
       let formatHtml = '';
       if (isAudio) {
-        const lossy = !['flac', 'wav', 'best'].includes(settings.audio_format);
+        const lossy = LOSSY.includes(settings.audio_format);
         const name = settings.audio_format === 'best' ? 'original audio' : settings.audio_format;
         formatHtml = `<span class="card-format">${esc(name)}${lossy ? ' · ' + esc(settings.audio_bitrate) + 'kbps' : ''}</span>`;
       } else if (c.formats && c.formats.length > 1) {

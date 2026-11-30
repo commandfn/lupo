@@ -274,14 +274,20 @@ impl Lupo {
             .when(audio, |b| {
                 b.child(muted(if format == "original" {
                     t("keeps the original audio stream, no conversion.").into()
+                } else if crate::lossless(format) {
+                    tf("converted to {}, lossless.", &[&format])
                 } else {
                     tf("converted to {} at {} kbps. the bitrate is in settings → downloads.", &[&format, &self.settings.audio_bitrate])
                 }))
             })
-            .when(!audio && video.is_some() && qualities.is_empty(), |b| {
+            .when(!audio && format == "srt", |b| {
+                b.child(muted(t("saves only the subtitles, as an .srt file. the language is in settings → downloads.").into()))
+            })
+            .when(!audio && format == "gif", |b| b.child(muted(t("a gif is 480 px wide at most, without sound.").into())))
+            .when(!audio && format != "srt" && video.is_some() && qualities.is_empty(), |b| {
                 b.child(muted(t("this site lists no qualities; the best one is downloaded.").into()))
             })
-            .children(quality_rows)
+            .when(audio || format != "srt", |b| b.children(quality_rows))
             .children(entry_rows);
 
         let ready = video.is_some() || picked > 0;

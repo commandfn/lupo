@@ -52,6 +52,17 @@ def test_options():
     assert "--sponsorblock-mark" in mark and "--embed-chapters" in mark
     assert "--embed-chapters" not in app.build_command("u", "o", True, None, dict(app.DEFAULT_OPTIONS, audio_format="wav"))
 
+    # Formats yt-dlp names differently, or can't write and the server converts afterwards
+    every = dict(app.DEFAULT_OPTIONS, embed_thumbnail=True)
+    assert "vorbis" in app.build_command("u", "o", True, None, app.clean_options({"audio_format": "ogg"}))
+    wv = app.build_command("u", "o", True, None, dict(every, audio_format="wavpack"))
+    assert "flac" in wv and "--embed-thumbnail" not in wv
+    srt = app.build_command("--x", "o", False, None, app.clean_options({"container": "srt"}))
+    assert srt[srt.index("--sub-langs") + 1] == "en,en-orig,en-US,en-GB" and "--skip-download" in srt
+    assert srt[-2:] == ["--", "--x"] and not any(a.startswith(("--embed", "--sponsorblock")) for a in srt)
+    gif = app.build_command("u", "o", False, 1080, dict(every, container="gif"))
+    assert "bv*[height<=480]/b[height<=480]/bv*/b" in gif and app.GIF in gif and "--embed-thumbnail" not in gif
+
     job = {"title": "Song/Name", "uploader": "Artist"}
     assert app.download_name(job, ".mp3", "uploader") == "Artist - SongName.mp3"
     assert app.download_name(job, ".mp3", "title") == "SongName.mp3"
