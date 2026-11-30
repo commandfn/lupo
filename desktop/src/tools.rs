@@ -6,6 +6,7 @@
 //! the single-file build re-extracts itself on every run, and macOS re-scans that copy
 //! each time (about 20 s per call instead of 0.5 s).
 
+use crate::i18n::{t, tf};
 use std::{
     fs,
     io::Read,
@@ -14,16 +15,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// What the setup is doing right now, for the toast. `None` while nothing is being downloaded.
+/// What the setup is doing right now, for the tasks card. `None` while nothing is being downloaded.
 #[derive(Clone, Default)]
 pub struct Status {
+    /// "setting up lupo", "updating lupo" or "updating dependencies"
+    pub title: &'static str,
     pub text: String,
-    pub percent: Option<f32>,
+    pub percent: f32,
 }
 pub type Report = Arc<Mutex<Option<Status>>>;
 
-fn report(r: &Report, text: impl Into<String>, percent: Option<f32>) {
-    *r.lock().unwrap() = Some(Status { text: text.into(), percent });
+pub fn report(r: &Report, title: &'static str, text: impl Into<String>, percent: f32) {
+    *r.lock().unwrap() = Some(Status { title, text: text.into(), percent });
 }
 
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
@@ -83,7 +86,7 @@ pub fn fetch(url: &str, to: &Path) -> bool {
 }
 
 /// curl's progress bar ("###   45.2%") is parsed for the percentage.
-fn fetch_with_progress(url: &str, to: &Path, progress: impl Fn(f32)) -> bool {
+pub fn fetch_with_progress(url: &str, to: &Path, progress: impl Fn(f32)) -> bool {
     // ponytail: curl ships with macOS, Windows 10+ and most Linux installs; swap for an HTTP crate if that bites
     let Ok(mut child) = command("curl")
         .args(["-fSL", "-#", "--max-time", "600", "-o"])
@@ -162,12 +165,14 @@ pub struct Outcome {
 pub fn ensure(update: bool, r: &Report) -> Outcome {
     match dir() {
         Some(dir) => ensure_in(&dir, update, r),
-        None => Outcome { errors: vec!["no app folder".into()], ..Default::default() },
+        None => Outcome { errors: vec![t("no app folder").into()], ..Default::default() },
     }
 }
 
 fn ensure_in(dir: &Path, update: bool, r: &Report) -> Outcome {
     let mut out = Outcome::default();
+    // What needs downloading, as two steps on the tasks card: yt-dlp with the Deno it uses, then ffmpeg
+    let mut steps: [Vec<_>; 2] = Default::default();
     for (tool, files, urls) in sources() {
         let installed = files.iter().all(|f| find(&dir.join(tool), f).is_some());
         // The unpacked yt-dlp build can't run `yt-dlp -U` ("not supported for unpackaged executables")
@@ -175,14 +180,43 @@ fn ensure_in(dir: &Path, update: bool, r: &Report) -> Outcome {
         if installed && newer.is_none() {
             continue;
         }
-        let name = newer.as_ref().map_or(tool.to_string(), |v| format!("yt-dlp {v}"));
-        match install(dir, tool, &name, &files, &urls, r) {
-            Ok(()) if newer.is_some() => out.updated_to = newer,
-            Ok(()) => out.installed.push(tool),
-            Err(e) => out.errors.push(format!("{tool}: {e}")),
+        steps[usize::from(tool == "ffmpeg")].push((tool, files, urls, newer));
+    }
+    let only_updates = steps.iter().flatten().all(|(.., newer)| newer.is_some());
+    let title = if only_updates { "updating dependencies" } else { "setting up lupo" };
+    let pending: Vec<_> = steps.into_iter().filter(|step| !step.is_empty()).collect();
+    let count = pending.len();
+    for (i, step) in pending.into_iter().enumerate() {
+        let label = if count > 1 { format!(" ({}/{count})", i + 1) } else { String::new() };
+        let total = step.iter().map(|(_, _, urls, _)| urls.len()).sum();
+        let mut progress = Step { r, title, label, done: 0, total };
+        for (tool, files, urls, newer) in step {
+            match install(dir, tool, &files, &urls, &mut progress) {
+                Ok(()) if newer.is_some() => out.updated_to = newer,
+                Ok(()) => out.installed.push(tool),
+                Err(e) => out.errors.push(format!("{tool}: {e}")),
+            }
         }
     }
     out
+}
+
+/// One step on the tasks card, such as "downloading dependencies (1/2)". Its bar covers every
+/// download in the step.
+struct Step<'a> {
+    r: &'a Report,
+    title: &'static str,
+    label: String,
+    done: usize,
+    total: usize,
+}
+
+impl Step<'_> {
+    /// `current` is how far the download in progress is, 0 to 100.
+    fn show(&self, text: &str, current: f32) {
+        let percent = (self.done as f32 * 100. + current) / self.total as f32;
+        report(self.r, self.title, tf(text, &[&self.label]), percent);
+    }
 }
 
 /// The latest release's version, when it isn't the installed one.
@@ -195,13 +229,18 @@ fn newer_ytdlp(dir: &Path) -> Option<String> {
 
 /// GitHub answers /releases/latest with a redirect to /releases/tag/<version>.
 fn latest_ytdlp() -> Option<String> {
+    version_from_redirect(&redirect("https://github.com/yt-dlp/yt-dlp/releases/latest")?)
+}
+
+/// Where `url` redirects to, without following it.
+pub fn redirect(url: &str) -> Option<String> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let out = command("curl")
         .args(["-fsS", "--max-time", "15", "-o", null, "-w", "%{redirect_url}"])
-        .arg("https://github.com/yt-dlp/yt-dlp/releases/latest")
+        .arg(url)
         .output()
         .ok()?;
-    version_from_redirect(&String::from_utf8_lossy(&out.stdout))
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn version_from_redirect(url: &str) -> Option<String> {
@@ -209,28 +248,26 @@ fn version_from_redirect(url: &str) -> Option<String> {
     (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| v.to_string())
 }
 
-/// `name` is what the toast calls it ("ffmpeg", "yt-dlp 2026.11.30").
-fn install(dir: &Path, tool: &str, name: &str, files: &[String], urls: &[String], r: &Report) -> Result<(), String> {
+fn install(dir: &Path, tool: &str, files: &[String], urls: &[String], step: &mut Step) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
     let work = dir.join(format!("{tool}.part"));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(err)?;
-    let parts = urls.len();
     for (i, url) in urls.iter().enumerate() {
         let archive = work.join(format!("download-{i}"));
-        let what = if parts > 1 { format!("downloading {name} ({} of {parts})", i + 1) } else { format!("downloading {name}") };
-        report(r, &what, Some(0.));
-        if !fetch_with_progress(url, &archive, |p| report(r, &what, Some(p))) {
-            return Err(format!("couldn't download {url}"));
+        step.show("downloading dependencies{}", 0.);
+        if !fetch_with_progress(url, &archive, |p| step.show("downloading dependencies{}", p)) {
+            return Err(tf("couldn't download {}", &[url]));
         }
-        report(r, format!("unpacking {name}"), None);
+        step.show("installing dependencies{}", 100.);
         if !unpack(&archive, &work) {
-            return Err(format!("couldn't unpack {url}"));
+            return Err(tf("couldn't unpack {}", &[url]));
         }
         fs::remove_file(archive).map_err(err)?;
+        step.done += 1;
     }
     for file in files {
-        let found = find(&work, file).ok_or(format!("{file} not in the download"))?;
+        let found = find(&work, file).ok_or_else(|| tf("{} not in the download", &[file]))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -245,7 +282,7 @@ fn install(dir: &Path, tool: &str, name: &str, files: &[String], urls: &[String]
 
 /// zip and tar.xz. bsdtar (macOS, Windows 10+) reads both; GNU tar on Linux can't read zip,
 /// so Linux falls back to unzip, then Python, whichever the system has.
-fn unpack(archive: &Path, to: &Path) -> bool {
+pub fn unpack(archive: &Path, to: &Path) -> bool {
     let ok = |cmd: &mut Command| cmd.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     // Windows' own tar, not a GNU tar from Git or MSYS that may come first on PATH
     let tar = match std::env::var_os("SystemRoot") {
@@ -269,6 +306,24 @@ fn find(dir: &Path, file: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_bar_only_moves_forward() {
+        let r = Report::default();
+        let mut step = Step { r: &r, title: "setting up lupo", label: " (2/2)".into(), done: 0, total: 2 };
+        let percent = || r.lock().unwrap().as_ref().unwrap().percent;
+        let mut last = 0.;
+        for _ in 0..step.total {
+            for current in [0., 37.5, 100.] {
+                step.show("downloading dependencies{}", current);
+                assert!(percent() >= last && percent() <= 100.);
+                last = percent();
+            }
+            step.done += 1;
+        }
+        assert_eq!(last, 100.);
+        assert_eq!(r.lock().unwrap().as_ref().unwrap().text, "downloading dependencies (2/2)");
+    }
 
     #[test]
     fn parsing() {
@@ -307,7 +362,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let r = Report::default();
         let out = ensure_in(&dir, false, &r);
-        assert_eq!(out, Outcome { installed: vec!["yt-dlp", "ffmpeg", "deno"], ..Default::default() });
+        assert_eq!(out, Outcome { installed: vec!["yt-dlp", "deno", "ffmpeg"], ..Default::default() });
         for (tool, files, _) in sources() {
             for file in files {
                 let path = find(&dir.join(tool), &file).unwrap();
@@ -336,7 +391,8 @@ mod tests {
         let [(tool, files, urls), ..] = sources();
         let old = urls[0].replace("latest/download", "download/2026.10.21");
         let r = Report::default();
-        install(&dir, tool, tool, &files, &[old], &r).unwrap();
+        let mut step = Step { r: &r, title: "setting up lupo", label: String::new(), done: 0, total: 1 };
+        install(&dir, tool, &files, &[old], &mut step).unwrap();
         let version = |d: &Path| {
             let out = Command::new(find(&d.join("yt-dlp"), YTDLP).unwrap()).arg("--version").output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -347,7 +403,8 @@ mod tests {
         let out = ensure_in(&dir, true, &r);
         assert_eq!(out, Outcome { updated_to: Some(latest.clone()), ..Default::default() });
         assert_eq!(version(&dir), latest);
-        assert_eq!(r.lock().unwrap().as_ref().unwrap().text, format!("unpacking yt-dlp {latest}"));
+        let status = r.lock().unwrap().clone().unwrap();
+        assert_eq!((status.title, status.text.as_str(), status.percent), ("updating dependencies", "installing dependencies", 100.));
         // Already current: no download
         assert_eq!(ensure_in(&dir, true, &r), Outcome::default());
         fs::remove_dir_all(&dir).unwrap();

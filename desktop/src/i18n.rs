@@ -1,0 +1,283 @@
+//! The app's text in each language. English is the key, so the code still reads normally:
+//! `t("paste link")` gives that text in the current language.
+
+use std::{
+    fmt::Display,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+/// Each language's own name, in the column order of TEXT.
+pub const LANGUAGES: [&str; 7] = ["english", "español", "tiếng việt", "日本語", "deutsch", "中文", "русский"];
+
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set(language: &str) {
+    CURRENT.store(LANGUAGES.iter().position(|l| *l == language).unwrap_or(0), Ordering::Relaxed);
+}
+
+/// The text in the current language. Anything not in the table (video titles, yt-dlp's own
+/// error lines, names like "chrome" or "mp4") comes back unchanged.
+pub fn t(english: &str) -> &str {
+    lookup(CURRENT.load(Ordering::Relaxed), english)
+}
+
+/// `t`, then each `{}` is filled with the next argument.
+pub fn tf(english: &str, args: &[&dyn Display]) -> String {
+    fill(t(english), args)
+}
+
+fn lookup(language: usize, english: &str) -> &str {
+    // ponytail: linear search of ~150 rows; a map if the app ever draws thousands of strings a frame
+    TEXT.iter().find(|row| row[0] == english).map_or(english, |row| row[language])
+}
+
+fn fill(text: &str, args: &[&dyn Display]) -> String {
+    let mut parts = text.split("{}");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for (i, part) in parts.enumerate() {
+        out += &args.get(i).map_or(String::new(), |a| a.to_string());
+        out += part;
+    }
+    out
+}
+
+/// english, español, tiếng việt, 日本語, deutsch, 中文, русский
+const TEXT: &[[&str; 7]] = &[
+    // toolbar and title bar
+    ["paste link", "pegar enlace", "dán liên kết", "リンクを貼り付け", "Link einfügen", "粘贴链接", "вставить ссылку"],
+    ["smart mode: paste link downloads right away with these settings, no dialog", "modo inteligente: pegar enlace descarga al instante con estos ajustes, sin ventana", "chế độ thông minh: dán liên kết là tải ngay với thiết lập này, không hỏi lại", "スマートモード：リンクを貼り付けると、この設定ですぐにダウンロードします", "Smart-Modus: Link einfügen lädt sofort mit diesen Einstellungen, ohne Dialog", "智能模式：粘贴链接后按当前设置直接下载，不弹出对话框", "умный режим: вставка ссылки сразу начинает загрузку с этими настройками"],
+    ["download", "descargar", "tải", "ダウンロード", "Download", "下载", "скачать"],
+    ["quality", "calidad", "chất lượng", "画質", "Qualität", "画质", "качество"],
+    ["format", "formato", "định dạng", "形式", "Format", "格式", "формат"],
+    ["save to", "guardar en", "lưu vào", "保存先", "Speichern in", "保存到", "в папку"],
+    ["save here", "guardar aquí", "lưu vào đây", "ここに保存", "Hier speichern", "保存到这里", "сохранять сюда"],
+    ["video", "video", "video", "動画", "Video", "视频", "видео"],
+    ["audio", "audio", "âm thanh", "音声", "Audio", "音频", "аудио"],
+    ["best", "mejor", "tốt nhất", "最高", "Beste", "最佳", "лучшее"],
+    ["original", "original", "gốc", "オリジナル", "Original", "原始", "оригинал"],
+    ["back to downloads", "volver a las descargas", "quay lại trang tải", "ダウンロードに戻る", "Zurück zu den Downloads", "返回下载列表", "назад к загрузкам"],
+    ["settings", "ajustes", "cài đặt", "設定", "Einstellungen", "设置", "настройки"],
+    // list
+    ["all", "todo", "tất cả", "すべて", "Alle", "全部", "все"],
+    ["playlists", "listas", "danh sách phát", "再生リスト", "Playlists", "播放列表", "плейлисты"],
+    ["sort", "orden", "sắp xếp", "並び順", "Sortieren", "排序", "порядок"],
+    ["newest", "recientes", "mới nhất", "新しい順", "Neueste", "最新", "новые"],
+    ["oldest", "antiguos", "cũ nhất", "古い順", "Älteste", "最早", "старые"],
+    ["title", "título", "tiêu đề", "タイトル", "Titel", "标题", "название"],
+    ["size", "tamaño", "dung lượng", "サイズ", "Größe", "大小", "размер"],
+    ["search", "buscar", "tìm kiếm", "検索", "Suchen", "搜索", "поиск"],
+    ["{} item", "{} elemento", "{} mục", "{}件", "{} Eintrag", "{} 项", "всего: {}"],
+    ["{} items", "{} elementos", "{} mục", "{}件", "{} Einträge", "{} 项", "всего: {}"],
+    ["copy a link, then press paste link", "copia un enlace y pulsa pegar enlace", "sao chép liên kết rồi nhấn dán liên kết", "リンクをコピーして「リンクを貼り付け」を押してください", "Link kopieren und dann „Link einfügen“ drücken", "复制链接，然后点“粘贴链接”", "скопируйте ссылку и нажмите «вставить ссылку»"],
+    ["nothing matches the search", "nada coincide con la búsqueda", "không có mục nào khớp", "一致する項目はありません", "Keine Treffer", "没有匹配的内容", "ничего не найдено"],
+    ["paste a playlist link to download all of its videos", "pega el enlace de una lista para descargar todos sus videos", "dán liên kết danh sách phát để tải toàn bộ video", "再生リストのリンクを貼り付けると、すべての動画をダウンロードします", "Playlist-Link einfügen, um alle Videos zu laden", "粘贴播放列表链接即可下载其中全部视频", "вставьте ссылку на плейлист, чтобы скачать все видео"],
+    // rows
+    ["getting dependencies ready (first start takes a minute)…", "preparando las dependencias (el primer inicio tarda un minuto)…", "đang chuẩn bị thành phần cần thiết (lần đầu mất khoảng một phút)…", "必要なファイルを準備中（初回は1分ほどかかります）…", "Abhängigkeiten werden vorbereitet (der erste Start dauert eine Minute)…", "正在准备组件（首次启动约需一分钟）…", "готовим компоненты (первый запуск занимает около минуты)…"],
+    ["waiting for a free slot", "esperando turno", "đang chờ đến lượt", "空きを待っています", "Wartet auf einen freien Platz", "等待空闲位置", "ждёт своей очереди"],
+    ["starting…", "iniciando…", "đang bắt đầu…", "開始中…", "Startet…", "正在开始…", "запуск…"],
+    ["{} of {}", "{} de {}", "{} / {}", "{} / {}", "{} von {}", "{} / {}", "{} из {}"],
+    ["{}h {}m left", "quedan {} h {} min", "còn {} giờ {} phút", "残り{}時間{}分", "noch {} Std. {} Min.", "剩余 {} 小时 {} 分钟", "осталось {} ч {} мин"],
+    ["{} min left", "quedan {} min", "còn {} phút", "残り{}分", "noch {} Min.", "剩余 {} 分钟", "осталось {} мин"],
+    ["{}s left", "quedan {} s", "còn {} giây", "残り{}秒", "noch {} Sek.", "剩余 {} 秒", "осталось {} с"],
+    ["file was moved or deleted", "el archivo se movió o se eliminó", "tệp đã bị chuyển đi hoặc xóa", "ファイルは移動または削除されました", "Datei wurde verschoben oder gelöscht", "文件已被移动或删除", "файл перемещён или удалён"],
+    ["stopped", "detenido", "đã dừng", "停止しました", "Angehalten", "已停止", "остановлено"],
+    ["paused", "en pausa", "đã tạm dừng", "一時停止中", "Pausiert", "已暂停", "на паузе"],
+    ["stop", "detener", "dừng", "停止", "Stopp", "停止", "стоп"],
+    ["open folder", "abrir carpeta", "mở thư mục", "フォルダを開く", "Ordner öffnen", "打开文件夹", "открыть папку"],
+    ["try again", "reintentar", "thử lại", "再試行", "Erneut", "重试", "повторить"],
+    ["resume", "reanudar", "tiếp tục", "再開", "Fortsetzen", "继续", "продолжить"],
+    ["pause", "pausar", "tạm dừng", "一時停止", "Pause", "暂停", "пауза"],
+    ["cancel", "cancelar", "hủy", "キャンセル", "Abbrechen", "取消", "отмена"],
+    ["stop and save", "detener y guardar", "dừng và lưu", "停止して保存", "Stoppen und speichern", "停止并保存", "остановить и сохранить"],
+    ["remove from list", "quitar de la lista", "xóa khỏi danh sách", "一覧から削除", "Aus Liste entfernen", "从列表中移除", "убрать из списка"],
+    ["downloaded", "descargado", "đã tải xong", "ダウンロード完了", "Heruntergeladen", "下载完成", "скачано"],
+    ["copy a video link first, then press paste link", "copia primero un enlace y luego pulsa pegar enlace", "hãy sao chép liên kết trước, rồi nhấn dán liên kết", "先に動画のリンクをコピーしてから「リンクを貼り付け」を押してください", "Kopiere zuerst einen Link und drücke dann „Link einfügen“", "请先复制视频链接，再点“粘贴链接”", "сначала скопируйте ссылку, затем нажмите «вставить ссылку»"],
+    ["reading the playlist…", "leyendo la lista…", "đang đọc danh sách phát…", "再生リストを読み込み中…", "Playlist wird gelesen…", "正在读取播放列表…", "читаем плейлист…"],
+    // tasks card
+    ["tasks", "tareas", "tác vụ", "タスク", "Aufgaben", "任务", "задачи"],
+    ["setting up lupo", "preparando lupo", "đang cài đặt lupo", "lupo をセットアップ中", "Lupo wird eingerichtet", "正在设置 lupo", "настраиваем lupo"],
+    ["updating lupo", "actualizando lupo", "đang cập nhật lupo", "lupo を更新中", "Lupo wird aktualisiert", "正在更新 lupo", "обновляем lupo"],
+    ["updating dependencies", "actualizando dependencias", "đang cập nhật thành phần", "必要なファイルを更新中", "Abhängigkeiten werden aktualisiert", "正在更新组件", "обновляем компоненты"],
+    ["couldn't get the dependencies", "no se pudieron obtener las dependencias", "không tải được thành phần cần thiết", "必要なファイルを取得できませんでした", "Abhängigkeiten konnten nicht geladen werden", "无法获取所需组件", "не удалось получить зависимости"],
+    ["couldn't update lupo", "no se pudo actualizar lupo", "không cập nhật được lupo", "lupo を更新できませんでした", "Lupo konnte nicht aktualisiert werden", "无法更新 lupo", "не удалось обновить lupo"],
+    ["a new lupo is out", "hay un lupo nuevo", "đã có bản lupo mới", "新しい lupo があります", "Neue Lupo-Version verfügbar", "lupo 有新版本", "вышла новая версия lupo"],
+    ["version {}: update it the way you installed it", "versión {}: actualízalo como lo instalaste", "phiên bản {}: cập nhật theo cách bạn đã cài", "バージョン {}：インストールした方法で更新してください", "Version {}: so aktualisieren, wie du sie installiert hast", "版本 {}：请按安装时的方式更新", "версия {}: обновите так же, как устанавливали"],
+    ["done! you can use lupo {} now", "¡listo! ya puedes usar lupo {}", "xong! bạn có thể dùng lupo {}", "完了！lupo {} が使えます", "Fertig! Lupo {} ist bereit", "完成！现在可以使用 lupo {} 了", "готово! можно пользоваться lupo {}"],
+    ["done! you can use lupo now", "¡listo! ya puedes usar lupo", "xong! bạn có thể dùng lupo", "完了！lupo が使えます", "Fertig! Du kannst Lupo jetzt benutzen", "完成！现在可以使用 lupo 了", "готово! можно пользоваться lupo"],
+    ["done! dependencies are up to date", "¡listo! las dependencias están al día", "xong! thành phần đã được cập nhật", "完了！必要なファイルは最新です", "Fertig! Die Abhängigkeiten sind aktuell", "完成！组件已是最新", "готово! компоненты обновлены"],
+    ["downloading {}", "descargando {}", "đang tải {}", "{} をダウンロード中", "{} wird geladen", "正在下载 {}", "загружаем {}"],
+    ["downloading dependencies{}", "descargando dependencias{}", "đang tải thành phần cần thiết{}", "必要なファイルをダウンロード中{}", "Abhängigkeiten werden geladen{}", "正在下载组件{}", "загружаем компоненты{}"],
+    ["installing dependencies{}", "instalando dependencias{}", "đang cài thành phần cần thiết{}", "必要なファイルをインストール中{}", "Abhängigkeiten werden installiert{}", "正在安装组件{}", "устанавливаем компоненты{}"],
+    ["installing", "instalando", "đang cài đặt", "インストール中", "Wird installiert", "正在安装", "устанавливаем"],
+    // errors
+    ["couldn't download {}", "no se pudo descargar {}", "không tải được {}", "{} をダウンロードできませんでした", "{} konnte nicht geladen werden", "无法下载 {}", "не удалось скачать {}"],
+    ["couldn't unpack {}", "no se pudo descomprimir {}", "không giải nén được {}", "{} を展開できませんでした", "{} konnte nicht entpackt werden", "无法解压 {}", "не удалось распаковать {}"],
+    ["{} not in the download", "{} no está en la descarga", "{} không có trong tệp tải về", "{} がダウンロードに含まれていません", "{} fehlt im Download", "下载内容中缺少 {}", "{} нет в загрузке"],
+    ["no app folder", "no hay carpeta de la aplicación", "không có thư mục ứng dụng", "アプリのフォルダがありません", "Kein App-Ordner", "找不到应用文件夹", "нет папки приложения"],
+    ["couldn't unpack the update", "no se pudo descomprimir la actualización", "không giải nén được bản cập nhật", "更新ファイルを展開できませんでした", "Update konnte nicht entpackt werden", "无法解压更新", "не удалось распаковать обновление"],
+    ["the downloaded update doesn't run", "la actualización descargada no funciona", "bản cập nhật tải về không chạy được", "ダウンロードした更新を起動できません", "Das geladene Update startet nicht", "下载的更新无法运行", "загруженное обновление не запускается"],
+    ["download failed", "la descarga falló", "tải thất bại", "ダウンロードに失敗しました", "Download fehlgeschlagen", "下载失败", "ошибка загрузки"],
+    ["this video needs a sign-in. pick your browser in settings → advanced → sign-in cookies", "este video requiere iniciar sesión. elige tu navegador en ajustes → avanzado → cookies de sesión", "video này cần đăng nhập. chọn trình duyệt trong cài đặt → nâng cao → cookie đăng nhập", "この動画はログインが必要です。設定 → 詳細 → ログイン Cookie でブラウザを選んでください", "Für dieses Video ist eine Anmeldung nötig. Wähle deinen Browser unter Einstellungen → Erweitert → Anmelde-Cookies", "此视频需要登录。请在 设置 → 高级 → 登录 Cookie 中选择浏览器", "для этого видео нужен вход. выберите браузер: настройки → дополнительно → cookie для входа"],
+    ["this site isn't supported", "este sitio no es compatible", "trang này chưa được hỗ trợ", "このサイトには対応していません", "Diese Seite wird nicht unterstützt", "不支持此网站", "этот сайт не поддерживается"],
+    ["this video is private", "este video es privado", "video này ở chế độ riêng tư", "この動画は非公開です", "Dieses Video ist privat", "这是私密视频", "это приватное видео"],
+    ["couldn't start the downloader. check your internet connection and restart lupo", "no se pudo iniciar el descargador. revisa tu conexión y reinicia lupo", "không khởi động được trình tải. kiểm tra mạng rồi mở lại lupo", "ダウンローダーを起動できません。接続を確認して lupo を再起動してください", "Der Downloader startet nicht. Internetverbindung prüfen und Lupo neu starten", "无法启动下载器。请检查网络连接并重启 lupo", "не удалось запустить загрузчик. проверьте интернет и перезапустите lupo"],
+    ["check your internet connection and restart lupo", "revisa tu conexión a internet y reinicia lupo", "kiểm tra kết nối mạng rồi mở lại lupo", "インターネット接続を確認して lupo を再起動してください", "Prüfe deine Internetverbindung und starte Lupo neu", "请检查网络连接并重启 lupo", "проверьте интернет и перезапустите lupo"],
+    ["no link copied", "no hay ningún enlace copiado", "chưa sao chép liên kết", "リンクがコピーされていません", "Kein Link kopiert", "还没有复制链接", "ссылка не скопирована"],
+    // download dialog
+    ["download playlist: {} of {}", "descargar lista: {} de {}", "tải danh sách phát: {}/{}", "再生リストをダウンロード：{}/{}", "Playlist laden: {} von {}", "下载播放列表：{}/{}", "скачать плейлист: {} из {}"],
+    ["download audio", "descargar audio", "tải âm thanh", "音声をダウンロード", "Audio herunterladen", "下载音频", "скачать аудио"],
+    ["download video", "descargar video", "tải video", "動画をダウンロード", "Video herunterladen", "下载视频", "скачать видео"],
+    ["reading the link…", "leyendo el enlace…", "đang đọc liên kết…", "リンクを読み込み中…", "Link wird gelesen…", "正在读取链接…", "читаем ссылку…"],
+    ["{} videos", "{} videos", "{} video", "{}本の動画", "{} Videos", "{} 个视频", "видео: {}"],
+    ["select all", "seleccionar todo", "chọn tất cả", "すべて選択", "Alle auswählen", "全选", "выбрать все"],
+    ["keeps the original audio stream, no conversion.", "conserva el audio original, sin convertir.", "giữ nguyên âm thanh gốc, không chuyển đổi.", "元の音声をそのまま保存します（変換なし）。", "Behält die originale Tonspur, ohne Umwandlung.", "保留原始音频，不做转换。", "сохраняет исходную дорожку без перекодирования."],
+    ["converted to {} at {} kbps. the bitrate is in settings → downloads.", "se convierte a {} a {} kbps. la tasa se cambia en ajustes → descargas.", "chuyển sang {} ở {} kbps. đổi bitrate trong cài đặt → tải xuống.", "{} に {} kbps で変換します。ビットレートは 設定 → ダウンロード で変更できます。", "Wird in {} mit {} kbps umgewandelt. Die Bitrate steht unter Einstellungen → Downloads.", "转换为 {}（{} kbps）。比特率可在 设置 → 下载 中修改。", "преобразуется в {} с {} кбит/с. битрейт: настройки → загрузки."],
+    ["this site lists no qualities; the best one is downloaded.", "este sitio no indica calidades; se descarga la mejor.", "trang này không liệt kê chất lượng; sẽ tải bản tốt nhất.", "このサイトは画質の一覧がないため、最高画質をダウンロードします。", "Diese Seite nennt keine Qualitäten; die beste wird geladen.", "该网站未列出画质，将下载最佳画质。", "сайт не показывает качества; скачивается лучшее."],
+    ["download {} item", "descargar {} elemento", "tải {} mục", "{}件をダウンロード", "{} Eintrag laden", "下载 {} 项", "скачать: {}"],
+    ["download {} items", "descargar {} elementos", "tải {} mục", "{}件をダウンロード", "{} Einträge laden", "下载 {} 项", "скачать: {}"],
+    // settings: sections and choices
+    ["general", "general", "chung", "一般", "Allgemein", "常规", "общие"],
+    ["downloads", "descargas", "tải xuống", "ダウンロード", "Downloads", "下载", "загрузки"],
+    ["metadata", "metadatos", "siêu dữ liệu", "メタデータ", "Metadaten", "元数据", "метаданные"],
+    ["advanced", "avanzado", "nâng cao", "詳細", "Erweitert", "高级", "ещё"],
+    ["auto", "auto", "tự động", "自動", "Auto", "自动", "авто"],
+    ["light", "claro", "sáng", "ライト", "Hell", "浅色", "светлая"],
+    ["dark", "oscuro", "tối", "ダーク", "Dunkel", "深色", "тёмная"],
+    ["uploader - title", "autor - título", "người đăng - tiêu đề", "投稿者 - タイトル", "Uploader - Titel", "上传者 - 标题", "автор - название"],
+    ["date - title", "fecha - título", "ngày - tiêu đề", "日付 - タイトル", "Datum - Titel", "日期 - 标题", "дата - название"],
+    ["title [id]", "título [id]", "tiêu đề [id]", "タイトル [id]", "Titel [ID]", "标题 [id]", "название [id]"],
+    ["nothing", "nada", "không làm gì", "何もしない", "Nichts", "无操作", "ничего"],
+    ["show in folder", "mostrar en la carpeta", "mở thư mục chứa", "フォルダで表示", "Im Ordner zeigen", "在文件夹中显示", "показать в папке"],
+    ["no limit", "sin límite", "không giới hạn", "制限なし", "Unbegrenzt", "不限速", "без ограничения"],
+    ["download time", "hora de descarga", "lúc tải xuống", "ダウンロード日時", "Downloadzeit", "下载时间", "время загрузки"],
+    ["upload date", "fecha de publicación", "ngày đăng", "投稿日", "Uploaddatum", "发布日期", "дата публикации"],
+    ["keep", "conservar", "giữ nguyên", "残す", "Behalten", "保留", "оставить"],
+    ["mark as chapters", "marcar como capítulos", "đánh dấu thành chương", "チャプターにする", "Als Kapitel markieren", "标记为章节", "отметить главами"],
+    ["remove", "eliminar", "cắt bỏ", "削除する", "Entfernen", "移除", "вырезать"],
+    ["none", "ninguno", "không", "なし", "Keine", "无", "нет"],
+    // settings: fields
+    ["theme", "tema", "giao diện", "テーマ", "Design", "主题", "тема"],
+    ["auto follows your computer's light or dark mode.", "auto sigue el modo claro u oscuro de tu equipo.", "tự động theo chế độ sáng/tối của máy.", "「自動」はパソコンのライト／ダーク設定に合わせます。", "„Auto“ folgt dem hellen oder dunklen Modus deines Computers.", "“自动”跟随电脑的浅色或深色模式。", "«авто» повторяет светлый или тёмный режим системы."],
+    ["language", "idioma", "ngôn ngữ", "言語", "Sprache", "语言", "язык"],
+    ["the app's language. video titles stay as the site wrote them.", "el idioma de la app. los títulos de los videos no se traducen.", "ngôn ngữ của ứng dụng. tiêu đề video giữ nguyên như trên trang.", "アプリの表示言語です。動画のタイトルはサイトのままです。", "Sprache der App. Videotitel bleiben so, wie die Seite sie schreibt.", "应用界面语言。视频标题保持网站原文。", "язык приложения. названия видео остаются как на сайте."],
+    ["file name", "nombre del archivo", "tên tệp", "ファイル名", "Dateiname", "文件名", "имя файла"],
+    ["when a download finishes", "al terminar una descarga", "khi tải xong", "ダウンロード完了時", "Nach einem Download", "下载完成后", "после загрузки"],
+    ["show in folder opens the file's folder with the file selected.", "«mostrar en la carpeta» abre la carpeta con el archivo seleccionado.", "“mở thư mục chứa” sẽ mở thư mục và chọn sẵn tệp.", "「フォルダで表示」は、ファイルを選択した状態でフォルダを開きます。", "„Im Ordner zeigen“ öffnet den Ordner mit ausgewählter Datei.", "“在文件夹中显示”会打开文件夹并选中该文件。", "«показать в папке» открывает папку с выделенным файлом."],
+    ["download folder", "carpeta de descargas", "thư mục tải xuống", "保存フォルダ", "Download-Ordner", "下载文件夹", "папка загрузок"],
+    ["browse", "elegir", "chọn", "参照", "Wählen", "浏览", "выбрать"],
+    ["put each playlist in its own folder", "poner cada lista en su propia carpeta", "mỗi danh sách phát một thư mục riêng", "再生リストごとにフォルダを分ける", "Jede Playlist in eigenen Ordner", "每个播放列表单独建文件夹", "каждый плейлист в свою папку"],
+    ["notify me when a download finishes", "avisarme al terminar una descarga", "thông báo khi tải xong", "ダウンロード完了を通知する", "Benachrichtigen, wenn ein Download fertig ist", "下载完成时通知我", "уведомлять о завершении загрузки"],
+    ["video codec", "códec de video", "codec video", "動画コーデック", "Videocodec", "视频编码", "видеокодек"],
+    ["h264 plays everywhere (youtube offers it up to 1080p). h265 makes smaller files. av1 gives the best quality per size. vp9 is close to av1. if a video isn't offered in your codec, the next one is used.", "h264 se reproduce en todas partes (youtube lo ofrece hasta 1080p). h265 ocupa menos. av1 da la mejor calidad por tamaño y vp9 se le acerca. si no está tu códec, se usa el siguiente.", "h264 phát được mọi nơi (youtube có đến 1080p). h265 cho tệp nhỏ hơn. av1 đẹp nhất so với dung lượng, vp9 gần bằng. nếu video không có codec đã chọn, sẽ dùng codec kế tiếp.", "h264 はどこでも再生できます（youtube では1080pまで）。h265 は小さく、av1 は容量あたり最も高画質、vp9 も近い性能です。選んだ形式がない場合は次のものを使います。", "h264 läuft überall (YouTube bietet es bis 1080p). h265 macht kleinere Dateien. av1 liefert die beste Qualität pro Größe, vp9 ist nah dran. Fehlt dein Codec, wird der nächste genommen.", "h264 兼容性最好（youtube 最高到 1080p）。h265 文件更小。av1 同等大小画质最好，vp9 接近。若没有所选编码，将使用下一个。", "h264 играет везде (на youtube до 1080p). h265 даёт файлы меньше. av1 лучший по качеству на мегабайт, vp9 близок. если нужного кодека нет, берётся следующий."],
+    ["subtitles", "subtítulos", "phụ đề", "字幕", "Untertitel", "字幕", "субтитры"],
+    ["embeds the uploader's subtitles in this language, if the video has them.", "incrusta los subtítulos del autor en este idioma, si el video los tiene.", "nhúng phụ đề của người đăng bằng ngôn ngữ này, nếu video có.", "投稿者の字幕がこの言語であれば、動画に埋め込みます。", "Bettet die Untertitel des Uploaders in dieser Sprache ein, falls vorhanden.", "如果视频有该语言的上传者字幕，将嵌入文件。", "встраивает субтитры автора на этом языке, если они есть."],
+    ["sponsor segments", "segmentos patrocinados", "đoạn tài trợ", "スポンサー部分", "Sponsor-Segmente", "赞助片段", "спонсорские вставки"],
+    ["youtube only. paid promotions, self-promotion and subscribe reminders, from the community sponsorblock list.", "solo youtube. promociones pagadas, autopromoción y recordatorios de suscripción, según la lista comunitaria sponsorblock.", "chỉ youtube. quảng cáo trả tiền, tự quảng bá và lời nhắc đăng ký, theo danh sách cộng đồng sponsorblock.", "youtube のみ。有料プロモーションや自己宣伝、登録のお願いを、sponsorblock の共有リストで判定します。", "Nur YouTube. Bezahlte Werbung, Eigenwerbung und Abo-Erinnerungen laut der Community-Liste SponsorBlock.", "仅限 youtube。依据社区的 sponsorblock 列表识别付费推广、自我宣传和订阅提醒。", "только youtube. платная реклама, самореклама и просьбы подписаться по списку sponsorblock."],
+    ["audio bitrate", "tasa de bits de audio", "bitrate âm thanh", "音声ビットレート", "Audio-Bitrate", "音频比特率", "битрейт аудио"],
+    ["used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have.", "se usa al convertir a mp3, m4a u opus. una tasa más alta no añade detalle que el original no tenga.", "dùng khi chuyển sang mp3, m4a hoặc opus. bitrate cao hơn không thêm được chi tiết mà bản gốc không có.", "mp3・m4a・opus への変換時に使います。ビットレートを上げても元にない情報は増えません。", "Gilt beim Umwandeln in mp3, m4a oder opus. Eine höhere Bitrate fügt nichts hinzu, was die Quelle nicht hat.", "转换为 mp3、m4a 或 opus 时使用。提高比特率无法增加原始音频没有的细节。", "для конвертации в mp3, m4a или opus. высокий битрейт не добавит того, чего нет в источнике."],
+    ["loudness", "volumen", "độ to", "音量", "Lautheit", "响度", "громкость"],
+    ["brings every track to the loudness streaming apps use (-14 LUFS).", "ajusta cada pista al volumen de las apps de streaming (-14 LUFS).", "đưa mọi bản về độ to của các ứng dụng nghe nhạc (-14 LUFS).", "すべての曲を配信アプリの音量（-14 LUFS）にそろえます。", "Bringt jede Spur auf die Lautheit der Streaming-Apps (-14 LUFS).", "将每条音轨调整到流媒体应用的响度（-14 LUFS）。", "выравнивает громкость как в стримингах (-14 LUFS)."],
+    ["even out loudness", "igualar el volumen", "cân bằng âm lượng", "音量をそろえる", "Lautstärke angleichen", "统一响度", "выровнять громкость"],
+    ["embed in the file", "incrustar en el archivo", "nhúng vào tệp", "ファイルに埋め込む", "In Datei einbetten", "嵌入到文件", "встроить в файл"],
+    ["cover art is skipped for webm and wav files, and chapters for wav files, because those formats can't hold them.", "la portada se omite en webm y wav, y los capítulos en wav, porque esos formatos no los admiten.", "bỏ ảnh bìa với webm và wav, bỏ chương với wav, vì các định dạng này không chứa được.", "webm と wav はカバー画像、wav はチャプターに対応していないため省略します。", "Cover entfällt bei webm und wav, Kapitel bei wav, weil diese Formate sie nicht speichern können.", "webm 和 wav 不嵌入封面，wav 不嵌入章节，因为这些格式不支持。", "обложка не добавляется в webm и wav, главы в wav: эти форматы их не поддерживают."],
+    ["title, uploader and date", "título, autor y fecha", "tiêu đề, người đăng và ngày", "タイトル・投稿者・日付", "Titel, Uploader und Datum", "标题、上传者和日期", "название, автор и дата"],
+    ["thumbnail as cover art", "miniatura como portada", "ảnh thu nhỏ làm ảnh bìa", "サムネイルをカバー画像に", "Vorschaubild als Cover", "缩略图作为封面", "превью как обложка"],
+    ["chapters", "capítulos", "chương", "チャプター", "Kapitel", "章节", "главы"],
+    ["file date", "fecha del archivo", "ngày của tệp", "ファイルの日付", "Dateidatum", "文件日期", "дата файла"],
+    ["the date your file browser shows for the file.", "la fecha que muestra tu explorador de archivos.", "ngày mà trình quản lý tệp hiển thị.", "ファイル管理ソフトに表示される日付です。", "Das Datum, das dein Dateimanager anzeigt.", "文件管理器中显示的日期。", "дата, которую показывает проводник."],
+    ["also save", "guardar también", "lưu thêm", "追加で保存", "Auch speichern", "同时保存", "также сохранять"],
+    ["the thumbnail as a .jpg next to the file", "la miniatura como .jpg junto al archivo", "ảnh thu nhỏ dạng .jpg cạnh tệp", "サムネイルを .jpg で同じ場所に保存", "Vorschaubild als .jpg neben der Datei", "在文件旁保存 .jpg 缩略图", "превью в .jpg рядом с файлом"],
+    ["downloads at once", "descargas simultáneas", "số lượt tải cùng lúc", "同時ダウンロード数", "Gleichzeitige Downloads", "同时下载数", "загрузок одновременно"],
+    ["more at once can be faster, but youtube may block your connection for a while if you go too high.", "más a la vez puede ir más rápido, pero youtube podría bloquear tu conexión un rato si abusas.", "tải nhiều cùng lúc có thể nhanh hơn, nhưng youtube có thể chặn mạng của bạn một lúc nếu quá nhiều.", "増やすと速くなることがありますが、多すぎると youtube に一時的にブロックされる場合があります。", "Mehr gleichzeitig kann schneller sein, aber bei zu vielen sperrt YouTube deine Verbindung evtl. eine Zeit lang.", "同时下载越多可能越快，但过多时 youtube 可能暂时封锁你的连接。", "несколько сразу может быть быстрее, но при большом числе youtube может на время заблокировать вас."],
+    ["sign-in cookies", "cookies de sesión", "cookie đăng nhập", "ログイン Cookie", "Anmelde-Cookies", "登录 Cookie", "cookie для входа"],
+    ["uses your browser's logged-in cookies, so private, age-restricted and members-only videos work. they never leave this computer.", "usa las cookies de tu navegador para videos privados, con restricción de edad o de miembros. nunca salen de este equipo.", "dùng cookie đăng nhập của trình duyệt để tải video riêng tư, giới hạn độ tuổi hoặc dành cho hội viên. cookie không rời khỏi máy này.", "ブラウザのログイン Cookie を使い、非公開・年齢制限・メンバー限定の動画に対応します。Cookie はこのパソコンの外に出ません。", "Nutzt die Anmeldung deines Browsers für private, altersbeschränkte und Mitglieder-Videos. Die Cookies verlassen diesen Computer nie.", "使用浏览器的登录 Cookie，可下载私密、年龄限制和会员专享视频。Cookie 不会离开本机。", "берёт cookie вашего браузера для приватных, возрастных и спонсорских видео. они не покидают этот компьютер."],
+    ["speed limit", "límite de velocidad", "giới hạn tốc độ", "速度制限", "Tempolimit", "限速", "лимит скорости"],
+    ["per download. leaves room for everything else on your connection.", "por descarga. deja ancho de banda para todo lo demás.", "cho mỗi lượt tải. chừa băng thông cho việc khác.", "ダウンロードごとの上限です。他の通信の余裕を残せます。", "Pro Download. Lässt Bandbreite für alles andere.", "按每个下载计算，为其他网络活动留出带宽。", "на каждую загрузку. оставляет канал для остального."],
+    ["parts at once", "partes simultáneas", "số phần tải cùng lúc", "同時に取得する分割数", "Teile gleichzeitig", "并发分片数", "частей одновременно"],
+    ["for sites that send video in small parts. more parts can make those downloads faster.", "para sitios que envían el video en trozos. más partes pueden acelerar esas descargas.", "cho trang gửi video thành nhiều phần nhỏ. tải nhiều phần cùng lúc có thể nhanh hơn.", "動画を細かく分けて配信するサイト向けです。増やすと速くなることがあります。", "Für Seiten, die Videos in kleinen Teilen senden. Mehr Teile können schneller sein.", "适用于分片传输视频的网站，增加并发数可能更快。", "для сайтов, отдающих видео частями. больше частей может быть быстрее."],
+    ["connection", "conexión", "kết nối", "接続", "Verbindung", "网络连接", "соединение"],
+    ["if youtube blocks your downloads, try forcing ipv4 or ipv6.", "si youtube bloquea tus descargas, prueba a forzar ipv4 o ipv6.", "nếu youtube chặn tải, thử ép dùng ipv4 hoặc ipv6.", "youtube にブロックされる場合は、ipv4 か ipv6 に固定してみてください。", "Wenn YouTube blockiert, erzwinge testweise IPv4 oder IPv6.", "如果 youtube 阻止下载，可尝试强制使用 ipv4 或 ipv6。", "если youtube блокирует загрузки, попробуйте только ipv4 или ipv6."],
+    ["system", "sistema", "hệ thống", "システム", "System", "系统", "система"],
+    ["sites change often, so old dependencies stop working. turn this off only if an update broke something.", "los sitios cambian a menudo y las dependencias antiguas dejan de funcionar. desactívalo solo si una actualización rompió algo.", "các trang thay đổi liên tục nên bản cũ sẽ hỏng. chỉ tắt khi bản cập nhật gây lỗi.", "サイトは頻繁に変わるため、古いままだと動かなくなります。更新で問題が起きた場合のみオフにしてください。", "Seiten ändern sich oft, alte Versionen funktionieren dann nicht mehr. Nur ausschalten, wenn ein Update etwas kaputt gemacht hat.", "网站经常变动，旧版组件会失效。仅当更新导致问题时才关闭。", "сайты часто меняются, и старые компоненты перестают работать. выключайте, только если обновление что-то сломало."],
+    ["keep the computer awake while downloading", "no suspender el equipo mientras descarga", "không cho máy ngủ khi đang tải", "ダウンロード中はスリープしない", "Computer beim Laden wach halten", "下载时阻止电脑休眠", "не давать компьютеру засыпать при загрузке"],
+    ["update lupo and its dependencies on start", "actualizar lupo y sus dependencias al iniciar", "cập nhật lupo và thành phần khi mở", "起動時に lupo と必要なファイルを更新する", "Lupo und Abhängigkeiten beim Start aktualisieren", "启动时更新 lupo 和组件", "обновлять lupo и компоненты при запуске"],
+    ["reset to default", "restablecer", "khôi phục mặc định", "初期設定に戻す", "Zurücksetzen", "恢复默认", "сбросить"],
+    ["changes save automatically", "los cambios se guardan solos", "thay đổi được tự động lưu", "変更は自動保存されます", "Änderungen werden automatisch gespeichert", "更改自动保存", "изменения сохраняются сами"],
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::cases;
+
+    #[test]
+    fn rows_are_complete() {
+        let mut keys = std::collections::HashSet::new();
+        for row in TEXT {
+            assert!(keys.insert(row[0]), "{:?} is in the table twice", row[0]);
+            for (language, text) in LANGUAGES.iter().zip(row) {
+                assert!(!text.is_empty(), "{language} is missing for {:?}", row[0]);
+                assert_eq!(text.matches("{}").count(), row[0].matches("{}").count(), "{language}: {:?} -> {text:?}", row[0]);
+            }
+        }
+    }
+
+    /// Every `t("...")` and `tf("...")` in the code has a row, so no screen is left half English.
+    #[test]
+    fn every_string_in_the_code_has_a_row() {
+        let sources = [
+            include_str!("main.rs"),
+            include_str!("dialog.rs"),
+            include_str!("settings.rs"),
+            include_str!("tools.rs"),
+            include_str!("update.rs"),
+        ];
+        let mut found = 0;
+        for source in sources {
+            for call in ["t(\"", "tf(\""] {
+                for (at, _) in source.match_indices(call) {
+                    // Not the end of a longer name, such as get(" or split("
+                    if source[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let mut key = String::new();
+                    let mut chars = source[at + call.len()..].chars();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '"' => break,
+                            '\\' => key.push(if chars.next() == Some('n') { '\n' } else { '"' }),
+                            c => key.push(c),
+                        }
+                    }
+                    assert!(TEXT.iter().any(|row| row[0] == key), "no translation for {key:?}");
+                    found += 1;
+                }
+            }
+        }
+        assert!(found > 80, "only found {found} calls; is the scan still right?");
+    }
+
+    /// Choices are shown through `t`, so the ones made of words need rows.
+    #[test]
+    fn choices_and_errors_have_rows() {
+        let words = crate::settings::translated_choices().into_iter().chain(crate::translated_choices());
+        let errors = ["", "ERROR: Sign in to confirm", "ERROR: Unsupported URL", "ERROR: [x] 1: Private video"].map(crate::download::friendly);
+        for key in words.chain(errors.iter().map(String::as_str)).chain([crate::download::MISSING]) {
+            assert!(TEXT.iter().any(|row| row[0] == key), "no translation for {key:?}");
+        }
+    }
+
+    #[test]
+    fn filling_and_fallback() {
+        assert_eq!(fill("{} of {}", &[&1, &2]), "1 of 2");
+        assert_eq!(lookup(4, "download {} items"), "{} Einträge laden");
+        cases(2000, |rng| {
+            let text = rng.string(20);
+            let language = rng.below(LANGUAGES.len());
+            if !TEXT.iter().any(|row| row[0] == text) {
+                assert_eq!(lookup(language, &text), text);
+            }
+            fill(&text, &[&rng.string(5)]);
+        });
+    }
+}

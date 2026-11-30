@@ -24,7 +24,7 @@ The app is new, so your computer may warn you the first time:
 - **Mac:** System Settings → Privacy & Security → Open Anyway
 - **Windows:** More info → Run anyway
 
-The first start takes a minute while Lupo gets the tools it needs.
+The first start takes a minute while Lupo gets its dependencies. After that, Lupo updates itself when it opens. It speaks English, Español, Tiếng Việt, 日本語, Deutsch, 中文 and Русский (settings → general).
 
 ### Or install with one command
 
@@ -40,7 +40,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex
 ```
 
-Run it again to update.
+Running it again installs the newest version.
 
 ## Run the website yourself
 

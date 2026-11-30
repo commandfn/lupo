@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use crate::download::{Fetched, lookup};
+use crate::i18n::{t, tf};
 use crate::{AUDIO_FORMATS, KINDS, Kind, Lupo, QUALITIES, VIDEO_FORMATS, bytes, duration, height, modal, picker};
 
 pub struct Pending {
@@ -86,17 +87,17 @@ impl Lupo {
         let picked = p.picked.iter().filter(|on| **on).count();
 
         let title = match (list, audio) {
-            (Some(l), _) => format!("download playlist: {picked} of {}", l.entries.len()),
-            (None, true) => "download audio".into(),
-            (None, false) => "download video".into(),
+            (Some(l), _) => tf("download playlist: {} of {}", &[&picked, &l.entries.len()]),
+            (None, true) => t("download audio").into(),
+            (None, false) => t("download video").into(),
         };
         let media = match &p.info {
-            None => div().flex_1().min_w_0().child("reading the link…").child(muted(p.url.clone())),
+            None => div().flex_1().min_w_0().child(t("reading the link…")).child(muted(p.url.clone())),
             Some(Err(err)) => div()
                 .flex_1()
                 .min_w_0()
                 .child(div().truncate().child(p.url.clone()))
-                .child(div().text_xs().text_color(theme.danger).child(err.clone())),
+                .child(div().text_xs().text_color(theme.danger).child(t(err).to_string())),
             Some(Ok(Fetched::Video(info))) => {
                 let mut meta: Vec<String> = info.seconds.map(duration).into_iter().collect();
                 if !info.uploader.is_empty() {
@@ -110,7 +111,7 @@ impl Lupo {
             }
             Some(Ok(Fetched::Playlist(list))) => {
                 let total: f64 = list.entries.iter().filter_map(|e| e.seconds).sum();
-                let mut meta = vec![format!("{} videos", list.entries.len())];
+                let mut meta = vec![tf("{} videos", &[&list.entries.len()])];
                 if total > 0. {
                     meta.push(duration(total));
                 }
@@ -201,7 +202,7 @@ impl Lupo {
                         .gap_2()
                         .text_sm()
                         .child(mark(all, false, cx))
-                        .child("select all")
+                        .child(t("select all"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(p) = &mut this.pending {
                                 p.picked.fill(!all);
@@ -272,21 +273,21 @@ impl Lupo {
             .gap_1()
             .when(audio, |b| {
                 b.child(muted(if format == "original" {
-                    "keeps the original audio stream, no conversion.".into()
+                    t("keeps the original audio stream, no conversion.").into()
                 } else {
-                    format!("converted to {format} at {} kbps. the bitrate is in settings → downloads.", self.settings.audio_bitrate)
+                    tf("converted to {} at {} kbps. the bitrate is in settings → downloads.", &[&format, &self.settings.audio_bitrate])
                 }))
             })
             .when(!audio && video.is_some() && qualities.is_empty(), |b| {
-                b.child(muted("this site lists no qualities; the best one is downloaded.".into()))
+                b.child(muted(t("this site lists no qualities; the best one is downloaded.").into()))
             })
             .children(quality_rows)
             .children(entry_rows);
 
         let ready = video.is_some() || picked > 0;
         let label = match list {
-            Some(_) => format!("download {picked} {}", if picked == 1 { "item" } else { "items" }),
-            None => "download".into(),
+            Some(_) => tf(if picked == 1 { "download {} item" } else { "download {} items" }, &[&picked]),
+            None => t("download").to_string(),
         };
         let footer = div()
             .flex()
@@ -302,11 +303,11 @@ impl Lupo {
                     .small()
                     .icon(Lucide::Folder)
                     .label(self.folder_name())
-                    .tooltip("save to")
+                    .tooltip(t("save to"))
                     .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
             )
             .child(div().flex_1())
-            .child(Button::new("dialog-cancel").ghost().label("cancel").on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("dialog-cancel").ghost().label(t("cancel")).on_click(cx.listener(|this, _, _, cx| {
                 this.pending = None;
                 cx.notify();
             })))

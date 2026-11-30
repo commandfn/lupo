@@ -168,7 +168,7 @@ pub struct Progress {
 pub type Shared = Arc<Mutex<Progress>>;
 pub type Handle = Arc<Mutex<Option<Child>>>;
 
-const MISSING: &str = "couldn't run yt-dlp. check your internet connection and restart lupo";
+pub(crate) const MISSING: &str = "couldn't start the downloader. check your internet connection and restart lupo";
 
 /// Starts yt-dlp on a thread and keeps `shared` up to date. Kill the handle's child to stop it.
 /// A playlist title as one folder name: no path separators, no characters Windows rejects, no ".." escape.
@@ -339,7 +339,14 @@ pub fn friendly(stderr: &str) -> String {
         "this video is private".into()
     } else {
         // Drop the "[youtube] abc123: " prefix
-        line.split_once("]: ").or(line.split_once(": ")).filter(|_| line.starts_with('[')).map_or(line, |(_, m)| m).into()
+        let message = line.split_once("]: ").or(line.split_once(": ")).filter(|_| line.starts_with('[')).map_or(line, |(_, m)| m);
+        // Messages naming the programs underneath ("report this to yt-dlp") only confuse people
+        let lower = message.to_lowercase();
+        if lower.trim().is_empty() || ["yt-dlp", "ffmpeg", "ffprobe", "deno"].iter().any(|name| lower.contains(name)) {
+            "download failed".into()
+        } else {
+            message.into()
+        }
     }
 }
 
@@ -770,8 +777,15 @@ mod properties {
     #[test]
     fn errors_never_panic_or_go_blank() {
         cases(3000, |rng| {
-            let stderr: String = (0..rng.below(6)).map(|_| format!("{}\n", rng.string(40))).collect();
-            assert!(!friendly(&stderr).trim().is_empty());
+            let stderr: String = (0..rng.below(6))
+                .map(|_| {
+                    let name = *rng.pick(&["", "yt-dlp", "ffmpeg", "FFmpeg", "Deno", "ffprobe"]);
+                    format!("{}{}{name}{}\n", rng.pick(&["", "ERROR: ", "ERROR: [x] a1: "]), rng.string(40), rng.string(10))
+                })
+                .collect();
+            let shown = friendly(&stderr).to_lowercase();
+            assert!(!shown.trim().is_empty());
+            assert!(!["yt-dlp", "ffmpeg", "ffprobe", "deno"].iter().any(|n| shown.contains(n)), "{shown}");
         });
     }
 

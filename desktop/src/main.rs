@@ -3,34 +3,46 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, Sizable as _, Theme, WindowExt as _,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    notification::Notification,
     progress::Progress,
     switch::Switch,
     tab::{Tab, TabBar},
 };
-use std::{borrow::Cow, path::PathBuf, process::Command, time::Duration};
+use std::{
+    borrow::Cow,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 #[cfg(test)]
 mod check;
 mod dialog;
 mod download;
+mod i18n;
 mod settings;
 mod tools;
+mod update;
 
 use download::{Handle, Shared, State};
+use i18n::{t, tf};
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Div, Entity, Hsla, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
     ObjectFit, StyledImage as _, WindowControlArea, WindowDecorations, WindowOptions, div, img,
-    prelude::FluentBuilder as _, px, size,
+    black, prelude::FluentBuilder as _, px, size,
 };
 
 fn main() {
+    // The updater runs this on a downloaded copy to check it works
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
@@ -97,6 +109,13 @@ const AUDIO_FORMATS: [&str; 6] = ["mp3", "m4a", "opus", "flac", "wav", "original
 const TABS: [&str; 4] = ["all", "video", "audio", "playlists"];
 const SORTS: [&str; 4] = ["newest", "oldest", "title", "size"];
 
+/// Values and labels shown through `t`, for the translation test.
+#[cfg(test)]
+pub(crate) fn translated_choices() -> Vec<&'static str> {
+    let labels = ["download", "quality", "format", "sort", "best", "original", "setting up lupo", "updating lupo", "updating dependencies"];
+    KINDS.into_iter().chain(TABS).chain(SORTS).chain(labels).collect()
+}
+
 /// "1080p" -> Some(1080), "best" -> None
 fn height(quality: &str) -> Option<u32> {
     quality.trim_end_matches('p').parse().ok()
@@ -127,6 +146,25 @@ impl Item {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Done,
+    Info,
+    Warning,
+    Error,
+}
+
+/// A notification card at the bottom right.
+struct Note {
+    id: u64,
+    /// Part of the setup or an update: shown under "tasks"
+    task: bool,
+    mark: Mark,
+    title: String,
+    detail: String,
+    at: Instant,
+}
+
 pub struct Lupo {
     one_click: bool,
     kind: Kind,
@@ -144,7 +182,7 @@ pub struct Lupo {
     ytdlp_ready: bool,
     /// Download progress of yt-dlp, ffmpeg and Deno, shown in a toast while it is `Some`
     setup: tools::Report,
-    setup_shown: bool,
+    notes: Vec<Note>,
     next_id: u64,
     search: Entity<InputState>,
     /// Lowercased search text, kept in sync with `search`
@@ -161,7 +199,8 @@ impl Lupo {
         }
         let pick = |key, choices: &[&'static str], default| settings::pick(&saved, key, choices, default);
         let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default());
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("search"));
+        i18n::set(pick("language", &i18n::LANGUAGES, "english"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("search")));
         cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
                 this.query = state.read(cx).value().to_lowercase();
@@ -171,7 +210,7 @@ impl Lupo {
         .detach();
         let this = Self {
             setup: tools::Report::default(),
-            setup_shown: false,
+            notes: Vec::new(),
             next_id: 0,
             search,
             query: String::new(),
@@ -190,13 +229,28 @@ impl Lupo {
             pending: None,
             ytdlp_ready: false,
         };
-        let (update_ytdlp, report) = (this.settings.update_ytdlp, this.setup.clone());
-        let update = cx.background_executor().spawn(async move { tools::ensure(update_ytdlp, &report) });
+        update::clean_up();
+        let check = this.settings.update_ytdlp && std::env::var_os("LUPO_NO_UPDATE").is_none();
+        let report = this.setup.clone();
+        let setup = cx.background_executor().spawn(async move {
+            let lupo = if check { update::run(&report) } else { update::Update::None };
+            // After an update, the new version sets up the dependencies when it starts
+            let outcome = match lupo {
+                update::Update::Installed(_) => Default::default(),
+                _ => tools::ensure(check, &report),
+            };
+            (lupo, outcome)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = update.await;
-            this.update_in(cx, |this, window, cx| {
+            let (lupo, outcome) = setup.await;
+            this.update_in(cx, |this, _, cx| {
+                if let update::Update::Installed(target) = &lupo {
+                    update::restart(target);
+                    cx.quit();
+                    return;
+                }
                 this.ytdlp_ready = true;
-                this.setup_finished(outcome, window, cx);
+                this.setup_finished(lupo, outcome);
                 this.pump();
                 cx.notify();
             })
@@ -212,7 +266,7 @@ impl Lupo {
         cx.spawn_in(window, async move |this: WeakEntity<Lupo>, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
-                if this.update_in(cx, |this, window, cx| this.tick(window, cx)).is_err() {
+                if this.update_in(cx, |this, _, cx| this.tick(cx)).is_err() {
                     break;
                 }
             }
@@ -233,16 +287,14 @@ impl Lupo {
         }))
     }
 
-    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.setup.lock().unwrap().is_some() {
-            if !self.setup_shown {
-                self.setup_shown = true;
-                window.push_notification(setup_toast(self.setup.clone()), cx);
-            }
-            // The toast reads `setup` when it draws
-            window.refresh();
-        }
-        let mut changed = false;
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        // The progress card reads `setup` when it draws
+        let mut changed = self.setup.lock().unwrap().is_some();
+        // Notifications leave on their own; errors stay longer
+        let before = self.notes.len();
+        self.notes.retain(|n| n.at.elapsed() < Duration::from_secs(if n.mark == Mark::Error { 12 } else { 5 }));
+        changed |= self.notes.len() != before;
+        let mut news = Vec::new();
         for item in self.items.iter_mut().filter(|i| i.child.is_some() && !i.reported) {
             changed = true;
             if !item.finished() {
@@ -254,13 +306,15 @@ impl Lupo {
             if let (State::Done(path), "show in folder") = (&job.state, self.settings.after_download) {
                 reveal(path);
             }
-            let note = match &job.state {
-                State::Done(_) if self.settings.notify => toast(Lucide::CircleCheck, |t| t.success, Some("downloaded".into()), title),
-                State::Failed(err) => toast(Lucide::CircleX, |t| t.danger, Some(title.into()), err.clone()),
-                _ => continue,
-            };
-            // ponytail: in-app toast only; OS notifications need the app bundle (later)
-            window.push_notification(note, cx);
+            // ponytail: in-app cards only; OS notifications need the app bundle (later)
+            match &job.state {
+                State::Done(_) if self.settings.notify => news.push((Mark::Done, t("downloaded").to_string(), title)),
+                State::Failed(err) => news.push((Mark::Error, title, t(err).to_string())),
+                _ => {}
+            }
+        }
+        for (mark, title, detail) in news {
+            self.notify(false, mark, title, detail);
         }
         self.pump();
         if changed {
@@ -339,7 +393,7 @@ impl Lupo {
             .map(String::from)
             .collect();
         match &urls[..] {
-            [] => window.push_notification(toast(Lucide::TriangleAlert, |t| t.warning, None, "copy a video link first, then press paste link"), cx),
+            [] => self.notify(false, Mark::Warning, t("no link copied"), t("copy a video link first, then press paste link")),
             [url] if !self.one_click => self.open_dialog(url.clone(), cx),
             _ => {
                 for url in urls {
@@ -356,12 +410,12 @@ impl Lupo {
 
     /// Smart mode: read the playlist, then queue every entry with the toolbar's choices.
     fn queue_playlist(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        window.push_notification(toast(Lucide::Info, |t| t.info, None, "reading the playlist…"), cx);
+        self.notify(false, Mark::Info, t("reading the playlist…"), "");
         let cookies = self.settings.cookies_from;
         let fetch = cx.background_executor().spawn(async move { download::lookup(&url, cookies).map(|f| (url, f)) });
         cx.spawn_in(window, async move |this, cx| {
             let result = fetch.await;
-            this.update_in(cx, |this, window, cx| {
+            this.update_in(cx, |this, _, cx| {
                 let h = height(this.quality).filter(|_| this.kind == Kind::Video);
                 match result {
                     Ok((_, download::Fetched::Playlist(list))) => {
@@ -371,7 +425,7 @@ impl Lupo {
                         }
                     }
                     Ok((url, download::Fetched::Video(v))) => this.enqueue(url, this.kind, h, v.thumb, v.info_json, None),
-                    Err(err) => window.push_notification(toast(Lucide::CircleX, |t| t.danger, None, err), cx),
+                    Err(err) => this.notify(false, Mark::Error, t("download failed"), t(&err)),
                 }
                 cx.notify();
             })
@@ -385,7 +439,7 @@ impl Lupo {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("save here".into()),
+            prompt: Some(t("save here").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut dirs))) = picked.await
@@ -438,48 +492,52 @@ fn looks_like_playlist(url: &str) -> bool {
 }
 
 /// Shows the file in Finder / Explorer.
-/// One toast for the whole setup, updated in place while yt-dlp, ffmpeg or Deno download.
-fn setup_toast(report: tools::Report) -> Notification {
-    Notification::new().id::<tools::Status>().autohide(false).content(move |_, _, cx| {
-        let status = report.lock().unwrap().clone().unwrap_or_default();
-        let muted = cx.theme().muted_foreground;
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(Lucide::Download).text_color(muted))
-                    .child(status.text)
-                    .child(div().flex_1())
-                    .children(status.percent.map(|p| div().text_color(muted).child(format!("{p:.0}%")))),
-            )
-            .children(status.percent.map(|p| Progress::new("setup-progress").value(p)))
-            .into_any_element()
-    })
+/// The one card style, for the setup progress and every notification.
+fn card(header: bool, icon: Option<Icon>, title: String, detail: String, trailing: Option<AnyElement>, percent: Option<f32>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    div()
+        .w(px(380.))
+        .flex()
+        .flex_col()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        // Clicks don't fall through to the rows underneath
+        .occlude()
+        .when(header, |c| c.child(div().px_3().py_1p5().border_b_1().border_color(theme.border).text_xs().text_color(muted).child(t("tasks"))))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .px_3()
+                .py_2p5()
+                .children(icon.map(|icon| div().pt_0p5().child(icon)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .when(!detail.is_empty(), |c| c.child(div().text_xs().text_color(muted).child(detail))),
+                )
+                .children(trailing),
+        )
+        .children(percent.map(|p| div().px_3().pb_3().child(blocks(p, cx))))
 }
 
-/// A toast with its icon centered on the first line. The built-in type icons sit at a
-/// fixed offset that lands below a single line of text.
-fn toast(icon: Lucide, color: fn(&Theme) -> Hsla, title: Option<SharedString>, message: impl Into<SharedString>) -> Notification {
-    let message = message.into();
-    Notification::new().content(move |_, _, cx| {
-        let (first, rest) = match &title {
-            Some(t) => (div().font_weight(FontWeight::SEMIBOLD).child(t.clone()), Some(message.clone())),
-            None => (div().child(message.clone()), None),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .text_sm()
-            .child(div().flex().items_center().gap_2().child(Icon::new(icon).text_color(color(cx.theme()))).child(first))
-            .when_some(rest, |d, m| d.child(div().pl_6().child(m)))
-            .into_any_element()
-    })
+/// A bar of blocks, like the installer's.
+fn blocks(percent: f32, cx: &App) -> Div {
+    const BLOCKS: usize = 32;
+    let filled = (percent.clamp(0., 100.) / 100. * BLOCKS as f32).round() as usize;
+    let theme = cx.theme();
+    div()
+        .flex()
+        .gap(px(2.))
+        .children((0..BLOCKS).map(|i| div().flex_1().h(px(10.)).bg(if i < filled { theme.foreground } else { theme.secondary })))
 }
 
 fn reveal(path: &std::path::Path) {
@@ -539,14 +597,14 @@ pub(crate) fn picker(
         .ghost()
         .small()
         .dropdown_caret(true)
-        .child(div().text_color(muted).child(label))
+        .child(div().text_color(muted).child(t(label)))
         // The button's gap is narrower than a space; ml_1 makes "label value" read as two words
-        .child(div().ml_1().child(value))
+        .child(div().ml_1().child(t(&value).to_string()))
         .dropdown_menu(move |mut menu: PopupMenu, _, _| {
             for &choice in choices {
                 let view = view.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(choice)
+                    PopupMenuItem::new(t(choice))
                         .checked(choice == current)
                         .on_click(move |_, _, cx| {
                             view.update(cx, |this, cx| {
@@ -578,9 +636,9 @@ fn bytes(b: f64) -> String {
 
 fn time_left(seconds: f64) -> String {
     match seconds as u64 {
-        s if s >= 3600 => format!("{}h {}m left", s / 3600, s / 60 % 60),
-        s if s >= 60 => format!("{} min left", s.div_ceil(60)),
-        s => format!("{s}s left"),
+        s if s >= 3600 => tf("{}h {}m left", &[&(s / 3600), &(s / 60 % 60)]),
+        s if s >= 60 => tf("{} min left", &[&s.div_ceil(60)]),
+        s => tf("{}s left", &[&s]),
     }
 }
 
@@ -603,15 +661,15 @@ impl Lupo {
                 Button::new("paste")
                     .outline()
                     .icon(Lucide::ClipboardPaste)
-                    .label("paste link")
-                    .w(px(140.))
+                    .label(t("paste link"))
+                    .min_w(px(140.))
                     .mr_2()
                     .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             )
             .child(
                 Switch::new("one-click")
                     .checked(self.one_click)
-                    .tooltip("smart mode: paste link downloads right away with these settings, no dialog")
+                    .tooltip(t("smart mode: paste link downloads right away with these settings, no dialog"))
                     .on_change(cx.listener(|this, on: &bool, _, cx| {
                         this.one_click = *on;
                         this.save();
@@ -661,7 +719,7 @@ impl Lupo {
                     .ghost()
                     .small()
                     .icon(Lucide::Folder)
-                    .child(div().text_color(cx.theme().muted_foreground).child("save to"))
+                    .child(div().text_color(cx.theme().muted_foreground).child(t("save to")))
                     .child(div().ml_1().child(self.folder_name()))
                     .tooltip(self.save_to.display().to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
@@ -673,33 +731,36 @@ impl Lupo {
         let job = item.job.lock().unwrap();
         let title = if job.title.is_empty() { item.url.clone() } else { job.title.clone() };
         let (meta, failed) = match &job.state {
-            State::Queued if !self.ytdlp_ready => ("getting yt-dlp and ffmpeg ready (first start takes a minute)…".to_string(), false),
-            State::Queued => ("waiting for a free slot".to_string(), false),
-            State::Running if job.total.is_none() && job.done == 0. => ("starting…".into(), false),
+            State::Queued if !self.ytdlp_ready => (t("getting dependencies ready (first start takes a minute)…").to_string(), false),
+            State::Queued => (t("waiting for a free slot").to_string(), false),
+            State::Running if job.total.is_none() && job.done == 0. => (t("starting…").into(), false),
             State::Running => {
                 let mut m = vec![match job.total {
-                    Some(t) if t > 0. => format!("{:.0}% · {} of {}", job.done / t * 100., bytes(job.done), bytes(t)),
+                    Some(total) if total > 0. => format!("{:.0}% · {}", job.done / total * 100., tf("{} of {}", &[&bytes(job.done), &bytes(total)])),
                     _ => bytes(job.done),
                 }];
                 m.extend(job.eta.map(time_left));
                 m.extend(job.speed.map(|s| format!("{}/s", bytes(s))));
                 (m.join(" · "), false)
             }
-            State::Done(path) if !path.exists() => ("file was moved or deleted".into(), false),
+            State::Done(path) if !path.exists() => (t("file was moved or deleted").into(), false),
             State::Done(_) => {
                 let mut m: Vec<String> = job.seconds.map(duration).into_iter().collect();
                 m.extend(job.total.map(bytes));
-                m.extend([item.ext.to_uppercase(), item.quality.clone()]);
+                m.extend([item.ext.to_uppercase(), t(&item.quality).to_string()]);
                 if !job.uploader.is_empty() {
                     m.push(job.uploader.clone());
                 }
                 (m.join(" · "), false)
             }
-            State::Failed(err) => (err.clone(), true),
-            State::Stopped => ("stopped".into(), false),
+            State::Failed(err) => (t(err).to_string(), true),
+            State::Stopped => (t("stopped").into(), false),
             State::Paused => match job.total {
-                Some(t) if t > 0. => (format!("paused · {:.0}% · {} of {}", job.done / t * 100., bytes(job.done), bytes(t)), false),
-                _ => ("paused".into(), false),
+                Some(total) if total > 0. => {
+                    let sizes = tf("{} of {}", &[&bytes(job.done), &bytes(total)]);
+                    (format!("{} · {:.0}% · {sizes}", t("paused"), job.done / total * 100.), false)
+                }
+                _ => (t("paused").into(), false),
             },
         };
         let progress = match job.state {
@@ -728,7 +789,7 @@ impl Lupo {
         drop(job);
 
         let action = if busy {
-            Button::new(("stop", ix)).outline().icon(Lucide::Square).label("stop").w(px(140.)).on_click(cx.listener(
+            Button::new(("stop", ix)).outline().icon(Lucide::Square).label(t("stop")).min_w(px(140.)).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.job_action(id, "stop");
                     cx.notify();
@@ -738,15 +799,15 @@ impl Lupo {
             Button::new(("show", ix))
                 .outline()
                 .icon(Lucide::FolderOpen)
-                .label("open folder")
-                .w(px(140.))
+                .label(t("open folder"))
+                .min_w(px(140.))
                 .on_click(move |_, _, _| reveal(&path))
         } else {
             Button::new(("retry", ix))
                 .outline()
                 .icon(if paused { Lucide::Play } else { Lucide::RotateCw })
-                .label(if paused { "resume" } else { "try again" })
-                .w(px(140.))
+                .label(if paused { t("resume") } else { t("try again") })
+                .min_w(px(140.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.job_action(id, "resume");
                     cx.notify();
@@ -756,7 +817,8 @@ impl Lupo {
         let more = Button::new(("more", ix)).ghost().icon(Lucide::EllipsisVertical).dropdown_menu(move |mut menu: PopupMenu, _, _| {
             let item = |label: &'static str, icon: Lucide, on: bool| {
                 let view = view.clone();
-                PopupMenuItem::new(label).icon(icon).disabled(!on).on_click(move |_, _, cx| {
+                // The English label is the action's name; only the shown text is translated
+                PopupMenuItem::new(t(label)).icon(icon).disabled(!on).on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.job_action(id, label);
                         cx.notify();
@@ -803,25 +865,87 @@ impl Lupo {
             .child(action)
     }
 
-    /// Replaces the setup toast with what happened; says nothing when nothing changed.
-    fn setup_finished(&mut self, outcome: tools::Outcome, window: &mut Window, cx: &mut Context<Self>) {
+    /// What to say once the setup is over; nothing if nothing happened.
+    fn setup_finished(&mut self, lupo: update::Update, outcome: tools::Outcome) {
         self.setup.lock().unwrap().take();
         for err in &outcome.errors {
-            eprintln!("tools: {err}");
+            eprintln!("dependencies: {err}");
         }
-        let note = if let Some(err) = outcome.errors.first() {
-            toast(Lucide::CircleX, |t| t.danger, Some("couldn't get the download tools".into()), err.clone())
-        } else if let Some(v) = outcome.updated_to {
-            toast(Lucide::CircleCheck, |t| t.success, None, format!("yt-dlp updated to {v}"))
+        let version = env!("CARGO_PKG_VERSION");
+        if !outcome.errors.is_empty() {
+            self.notify(true, Mark::Error, t("couldn't get the dependencies"), t("check your internet connection and restart lupo"));
+        } else if let update::Update::Failed(err) = lupo {
+            self.notify(true, Mark::Error, t("couldn't update lupo"), err);
+        } else if let update::Update::Available(new) = lupo {
+            self.notify(true, Mark::Info, t("a new lupo is out"), tf("version {}: update it the way you installed it", &[&new]));
+        } else if std::env::args().any(|a| a == "--updated") {
+            self.notify(true, Mark::Done, t("updating lupo"), tf("done! you can use lupo {} now", &[&version]));
         } else if !outcome.installed.is_empty() {
-            toast(Lucide::CircleCheck, |t| t.success, None, format!("{} ready", outcome.installed.join(", ")))
-        } else {
-            if self.setup_shown {
-                window.remove_notification::<tools::Status>(cx);
-            }
-            return;
-        };
-        window.push_notification(note.id::<tools::Status>(), cx);
+            self.notify(true, Mark::Done, t("setting up lupo"), t("done! you can use lupo now"));
+        } else if outcome.updated_to.is_some() {
+            self.notify(true, Mark::Done, t("updating dependencies"), t("done! dependencies are up to date"));
+        }
+    }
+
+    /// Adds a notification card; the oldest go first when there are too many.
+    fn notify(&mut self, task: bool, mark: Mark, title: impl Into<String>, detail: impl Into<String>) {
+        self.next_id += 1;
+        let note = Note { id: self.next_id, task, mark, title: title.into(), detail: detail.into(), at: Instant::now() };
+        self.notes.push(note);
+        if self.notes.len() > 4 {
+            self.notes.remove(0);
+        }
+    }
+
+    /// Bottom right: notifications, then the setup's progress. While something downloads, the
+    /// app behind is dimmed and can't be clicked.
+    fn cards(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let status = self.setup.lock().unwrap().clone();
+        if status.is_none() && self.notes.is_empty() {
+            return None;
+        }
+        let busy = status.is_some();
+        let notes: Vec<_> = self
+            .notes
+            .iter()
+            .map(|note| {
+                let theme = cx.theme();
+                let icon = match note.mark {
+                    Mark::Done => Icon::new(Lucide::Check),
+                    Mark::Info => Icon::new(Lucide::Info).text_color(theme.muted_foreground),
+                    Mark::Warning => Icon::new(Lucide::TriangleAlert),
+                    Mark::Error => Icon::new(Lucide::CircleX).text_color(theme.danger),
+                };
+                let id = note.id;
+                let close = Button::new(("close-note", id as usize)).ghost().xsmall().icon(Lucide::X).on_click(cx.listener(move |this, _, _, cx| {
+                    this.notes.retain(|n| n.id != id);
+                    cx.notify();
+                }));
+                // A finished task keeps its full bar
+                let bar = (note.task && note.mark == Mark::Done).then_some(100.);
+                card(note.task, Some(icon), note.title.clone(), note.detail.clone(), Some(close.into_any_element()), bar, cx)
+            })
+            .collect();
+        let progress = status.map(|s| {
+            let percent = div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{:.0}%", s.percent));
+            card(true, None, t(s.title).to_string(), s.text, Some(percent.into_any_element()), Some(s.percent), cx)
+        });
+        Some(
+            div()
+                .absolute()
+                .right_0()
+                .bottom_0()
+                // Everything under the title bar, so the window can still be moved and closed
+                .when(busy, |d| d.left_0().top(px(48.)).bg(black().opacity(0.6)).occlude())
+                .flex()
+                .flex_col()
+                .items_end()
+                .justify_end()
+                .gap_2()
+                .p_4()
+                .children(notes)
+                .children(progress),
+        )
     }
 
     /// Starts an item again; yt-dlp continues any partial files.
@@ -897,14 +1021,14 @@ impl Lupo {
                                 this.tab = *ix;
                                 cx.notify();
                             }))
-                            .children(TABS.iter().map(|t| Tab::new().label(*t))),
+                            .children(TABS.iter().map(|&name| Tab::new().label(t(name)))),
                     )
                     .child(div().flex_1())
                     .child(
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("{count} item{}", if count == 1 { "" } else { "s" })),
+                            .child(tf(if count == 1 { "{} item" } else { "{} items" }, &[&count])),
                     )
                     .child(
                         Input::new(&self.search)
@@ -934,11 +1058,11 @@ impl Lupo {
                                 .text_base()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if !self.query.is_empty() {
-                                    "nothing matches the search"
+                                    t("nothing matches the search")
                                 } else if self.tab == 3 {
-                                    "paste a playlist link to download all of its videos"
+                                    t("paste a playlist link to download all of its videos")
                                 } else {
-                                    "copy a link, then press paste link"
+                                    t("copy a link, then press paste link")
                                 }),
                         )
                     }),
@@ -948,7 +1072,9 @@ impl Lupo {
     /// Flat title bar: drag area plus minimize, zoom and close.
     /// The only bar: the downloads toolbar (or the settings breadcrumb), a drag area, and window buttons.
     fn title_bar(&self, cx: &mut Context<Self>) -> Div {
-        let toolbar = (self.page == Page::Downloads).then(|| self.toolbar(cx));
+        // No toolbar while the setup is downloading
+        let busy = self.setup.lock().unwrap().is_some();
+        let toolbar = (self.page == Page::Downloads && !busy).then(|| self.toolbar(cx));
         let theme = cx.theme();
         // A child icon instead of .icon(), so the icon keeps its own size
         let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().w(px(32.)).h(px(28.)).child(Icon::new(icon).with_size(px(14.)));
@@ -970,7 +1096,7 @@ impl Lupo {
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .mr_2()
-                        .child(control("back", Lucide::ArrowLeft).tooltip("back to downloads").on_click(cx.listener(|this, _, _, cx| {
+                        .child(control("back", Lucide::ArrowLeft).tooltip(t("back to downloads")).on_click(cx.listener(|this, _, _, cx| {
                             this.page = Page::Downloads;
                             cx.notify();
                         }))),
@@ -979,7 +1105,7 @@ impl Lupo {
             .when(self.page == Page::Settings, |bar| {
                 bar.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("lupo"))
                     .child(div().text_sm().text_color(theme.muted_foreground).px_2().child("/"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child("settings"))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(t("settings")))
             })
             .children(toolbar)
             .child(div().flex_1())
@@ -992,7 +1118,7 @@ impl Lupo {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         control("settings", Lucide::SlidersHorizontal)
-                            .tooltip("settings")
+                            .tooltip(t("settings"))
                             .selected(self.page == Page::Settings)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.page = if this.page == Page::Settings { Page::Downloads } else { Page::Settings };
@@ -1016,6 +1142,7 @@ impl Render for Lupo {
             Page::Settings => self.settings_page(cx),
         };
         let dialog = self.pending.is_some().then(|| self.dialog(cx));
+        let cards = self.cards(cx);
         div()
             .size_full()
             .relative()
@@ -1024,5 +1151,6 @@ impl Render for Lupo {
             .text_color(cx.theme().foreground)
             .child(div().flex_1().min_w_0().flex().flex_col().child(title_bar).child(div().flex_1().min_h_0().child(page)))
             .children(dialog)
+            .children(cards)
     }
 }

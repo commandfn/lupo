@@ -10,7 +10,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::Lupo;
+use crate::{
+    Lupo,
+    i18n::{self, LANGUAGES, t},
+};
 
 /// Same choices as the web app's settings, so both send the same options to yt-dlp.
 #[derive(Debug, PartialEq)]
@@ -37,6 +40,7 @@ pub struct Settings {
     pub file_date: &'static str,
     pub write_thumbnail: bool,
     pub update_ytdlp: bool,
+    pub language: &'static str,
 }
 
 impl Default for Settings {
@@ -64,6 +68,7 @@ impl Default for Settings {
             file_date: "download time",
             write_thumbnail: false,
             update_ytdlp: true,
+            language: "english",
         }
     }
 }
@@ -153,6 +158,7 @@ impl Settings {
             file_date: pick(saved, "file_date", &DATES, d.file_date),
             write_thumbnail: flag(saved, "write_thumbnail", d.write_thumbnail),
             update_ytdlp: flag(saved, "update_ytdlp", d.update_ytdlp),
+            language: pick(saved, "language", &LANGUAGES, d.language),
         }
     }
 }
@@ -162,11 +168,11 @@ impl Settings {
     fn text(&self) -> String {
         let s = self;
         format!(
-            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\n",
+            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\nlanguage={}\n",
             s.theme, s.filename, s.codec, s.subtitles, s.sponsorblock, s.audio_bitrate, s.loudnorm,
             s.embed_metadata, s.embed_thumbnail, s.embed_chapters, s.simultaneous, s.keep_awake,
             s.cookies_from, s.notify, s.after_download, s.playlist_folder, s.speed_limit, s.fragments,
-            s.ip_version, s.file_date, s.write_thumbnail, s.update_ytdlp,
+            s.ip_version, s.file_date, s.write_thumbnail, s.update_ytdlp, s.language,
         )
     }
 }
@@ -214,10 +220,10 @@ pub fn style_theme(cx: &mut App) {
     theme.font_family = "IBM Plex Mono".into();
     theme.mono_font_family = "IBM Plex Mono".into();
     theme.font_size = px(13.);
-    theme.radius = px(4.);
-    theme.radius_lg = px(6.);
+    // Sharp corners, like a code tool; below 4px gpui draws the switches square too
+    theme.radius = px(2.);
+    theme.radius_lg = px(3.);
     theme.shadow = false;
-    theme.notification.placement = gpui_kit::Anchor::BottomRight;
 }
 
 pub fn apply_theme(choice: &str, window: &mut Window, cx: &mut App) {
@@ -243,12 +249,12 @@ fn select(
     Button::new(id)
         .outline()
         .dropdown_caret(true)
-        .label(current)
+        .label(t(current))
         .min_w(px(160.))
         .dropdown_menu(move |mut menu: PopupMenu, _, _| {
             for &choice in choices {
                 let view = view.clone();
-                menu = menu.item(PopupMenuItem::new(choice).checked(choice == current).on_click(move |_, window, cx| {
+                menu = menu.item(PopupMenuItem::new(t(choice)).checked(choice == current).on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| {
                         apply(this, choice, window, cx);
                         this.save();
@@ -262,21 +268,21 @@ fn select(
 }
 
 /// Bold label, the control under it, then a muted hint.
-fn field(title: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
+fn field(title: &str, hint: &str, control: impl IntoElement, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
         .items_start()
         .gap_2()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
         .child(control)
         .when(!hint.is_empty(), |b| {
-            b.child(div().text_xs().line_height(px(18.)).text_color(cx.theme().muted_foreground).child(hint))
+            b.child(div().text_xs().line_height(px(18.)).text_color(cx.theme().muted_foreground).child(hint.to_string()))
         })
 }
 
 /// Switch first, then its label, like the reference design.
-fn toggle(id: &'static str, label: &'static str, on: bool, view: WeakEntity<Lupo>, apply: fn(&mut Lupo, bool)) -> Div {
+fn toggle(id: &'static str, label: &str, on: bool, view: WeakEntity<Lupo>, apply: fn(&mut Lupo, bool)) -> Div {
     div().flex().items_center().gap_3().child(Switch::new(id).checked(on).on_change(move |on: &bool, _, cx| {
         let on = *on;
         view.update(cx, |this, cx| {
@@ -286,7 +292,7 @@ fn toggle(id: &'static str, label: &'static str, on: bool, view: WeakEntity<Lupo
         })
         .ok();
     }))
-    .child(div().text_sm().child(label))
+    .child(div().text_sm().child(label.to_string()))
 }
 
 fn column() -> Div {
@@ -294,6 +300,12 @@ fn column() -> Div {
 }
 
 impl Lupo {
+    /// Everything redraws in the new language; the search box keeps its own placeholder text.
+    fn apply_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        i18n::set(self.settings.language);
+        self.search.update(cx, |search, cx| search.set_placeholder(t("search"), window, cx));
+    }
+
     fn section_columns(&self, cx: &mut Context<Self>) -> (Div, Div) {
         let view = cx.entity().downgrade();
         let s = &self.settings;
@@ -301,170 +313,184 @@ impl Lupo {
             0 => (
                 column()
                     .child(field(
-                        "theme",
-                        "auto follows your computer's light or dark mode.",
+                        t("language"),
+                        t("the app's language. video titles stay as the site wrote them."),
+                        select("language", &LANGUAGES, s.language, view.clone(), |this, v, window, cx| {
+                            this.settings.language = v;
+                            this.apply_language(window, cx);
+                        }),
+                        cx,
+                    ))
+                    .child(field(
+                        t("theme"),
+                        t("auto follows your computer's light or dark mode."),
                         select("theme", &THEMES, s.theme, view.clone(), |this, v, window, cx| {
                             this.settings.theme = v;
                             apply_theme(v, window, cx);
                         }),
                         cx,
                     ))
+                    // Left: the app and where files go. Right: how they are named and what happens after
                     .child(field(
-                        "file name",
-                        "title: Never Gonna Give You Up.mp4\nuploader - title: Rick Astley - Never Gonna Give You Up.mp4\ndate - title: 2009-10-25 - Never Gonna Give You Up.mp4\ntitle [id]: Never Gonna Give You Up [dQw4w9WgXcQ].mp4",
+                        t("download folder"),
+                        "",
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .px_3()
+                                            .py_1p5()
+                                            .rounded(cx.theme().radius)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .truncate()
+                                            .child(self.save_to.display().to_string()),
+                                    )
+                                    .child(
+                                        Button::new("browse")
+                                            .outline()
+                                            .icon(Lucide::FolderOpen)
+                                            .label(t("browse"))
+                                            .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                                    ),
+                            )
+                            .child(toggle("playlist-folder", t("put each playlist in its own folder"), s.playlist_folder, view.clone(), |this, on| this.settings.playlist_folder = on)),
+                        cx,
+                    )),
+                column()
+                    .child(field(
+                        t("file name"),
+                        &format!(
+                            "{}: Never Gonna Give You Up.mp4\n{}: Rick Astley - Never Gonna Give You Up.mp4\n{}: 2009-10-25 - Never Gonna Give You Up.mp4\n{}: Never Gonna Give You Up [dQw4w9WgXcQ].mp4",
+                            t("title"), t("uploader - title"), t("date - title"), t("title [id]"),
+                        ),
                         select("filename", &FILENAMES, s.filename, view.clone(), |this, v, _, _| this.settings.filename = v),
                         cx,
                     ))
                     .child(field(
-                        "when a download finishes",
-                        "show in folder opens the file's folder with the file selected.",
+                        t("when a download finishes"),
+                        t("show in folder opens the file's folder with the file selected."),
                         select("after", &AFTER, s.after_download, view.clone(), |this, v, _, _| this.settings.after_download = v),
                         cx,
-                    )),
-                column().child(field(
-                    "download folder",
-                    "",
-                    div()
-                        .w_full()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .px_3()
-                                .py_1p5()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .truncate()
-                                .child(self.save_to.display().to_string()),
-                        )
-                        .child(
-                            Button::new("browse")
-                                .outline()
-                                .icon(Lucide::FolderOpen)
-                                .label("browse")
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
-                        ),
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(toggle("playlist-folder", "put each playlist in its own folder", s.playlist_folder, view.clone(), |this, on| this.settings.playlist_folder = on))
-                        .child(toggle("notify", "notify me when a download finishes", s.notify, view, |this, on| this.settings.notify = on)),
-                ),
+                    ))
+                    .child(toggle("notify", t("notify me when a download finishes"), s.notify, view, |this, on| this.settings.notify = on)),
             ),
             1 => (
                 column()
                     .child(field(
-                        "video codec",
-                        "h264 plays everywhere (youtube offers it up to 1080p). h265 makes smaller files. av1 gives the best quality per size. vp9 is close to av1. if a video isn't offered in your codec, the next one is used.",
+                        t("video codec"),
+                        t("h264 plays everywhere (youtube offers it up to 1080p). h265 makes smaller files. av1 gives the best quality per size. vp9 is close to av1. if a video isn't offered in your codec, the next one is used."),
                         select("codec", &CODECS, s.codec, view.clone(), |this, v, _, _| this.settings.codec = v),
                         cx,
                     ))
                     .child(field(
-                        "subtitles",
-                        "embeds the uploader's subtitles in this language, if the video has them.",
+                        t("subtitles"),
+                        t("embeds the uploader's subtitles in this language, if the video has them."),
                         select("subtitles", &SUBTITLES, s.subtitles, view.clone(), |this, v, _, _| this.settings.subtitles = v),
                         cx,
                     ))
                     .child(field(
-                        "sponsor segments",
-                        "youtube only. paid promotions, self-promotion and subscribe reminders, from the community sponsorblock list.",
+                        t("sponsor segments"),
+                        t("youtube only. paid promotions, self-promotion and subscribe reminders, from the community sponsorblock list."),
                         select("sponsorblock", &SPONSOR, s.sponsorblock, view.clone(), |this, v, _, _| this.settings.sponsorblock = v),
                         cx,
                     )),
                 column()
                     .child(field(
-                        "audio bitrate",
-                        "used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have.",
+                        t("audio bitrate"),
+                        t("used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have."),
                         select("bitrate", &BITRATES, s.audio_bitrate, view.clone(), |this, v, _, _| this.settings.audio_bitrate = v),
                         cx,
                     ))
                     .child(field(
-                        "loudness",
-                        "ffmpeg brings every track to the loudness streaming apps use (-14 LUFS).",
-                        toggle("loudnorm", "even out loudness", s.loudnorm, view, |this, on| this.settings.loudnorm = on),
+                        t("loudness"),
+                        t("brings every track to the loudness streaming apps use (-14 LUFS)."),
+                        toggle("loudnorm", t("even out loudness"), s.loudnorm, view, |this, on| this.settings.loudnorm = on),
                         cx,
                     )),
             ),
             2 => (
                 column().child(field(
-                    "embed in the file",
-                    "cover art is skipped for webm and wav files, and chapters for wav files, because those formats can't hold them.",
+                    t("embed in the file"),
+                    t("cover art is skipped for webm and wav files, and chapters for wav files, because those formats can't hold them."),
                     div()
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .child(toggle("metadata", "title, uploader and date", s.embed_metadata, view.clone(), |this, on| this.settings.embed_metadata = on))
-                        .child(toggle("thumbnail", "thumbnail as cover art", s.embed_thumbnail, view.clone(), |this, on| this.settings.embed_thumbnail = on))
-                        .child(toggle("chapters", "chapters", s.embed_chapters, view.clone(), |this, on| this.settings.embed_chapters = on)),
+                        .child(toggle("metadata", t("title, uploader and date"), s.embed_metadata, view.clone(), |this, on| this.settings.embed_metadata = on))
+                        .child(toggle("thumbnail", t("thumbnail as cover art"), s.embed_thumbnail, view.clone(), |this, on| this.settings.embed_thumbnail = on))
+                        .child(toggle("chapters", t("chapters"), s.embed_chapters, view.clone(), |this, on| this.settings.embed_chapters = on)),
                     cx,
                 )),
                 column()
                     .child(field(
-                        "file date",
-                        "the date your file browser shows for the file.",
+                        t("file date"),
+                        t("the date your file browser shows for the file."),
                         select("file-date", &DATES, s.file_date, view.clone(), |this, v, _, _| this.settings.file_date = v),
                         cx,
                     ))
                     .child(field(
-                        "also save",
+                        t("also save"),
                         "",
-                        toggle("write-thumbnail", "the thumbnail as a .jpg next to the file", s.write_thumbnail, view, |this, on| this.settings.write_thumbnail = on),
+                        toggle("write-thumbnail", t("the thumbnail as a .jpg next to the file"), s.write_thumbnail, view, |this, on| this.settings.write_thumbnail = on),
                         cx,
                     )),
             ),
             _ => (
                 column()
                     .child(field(
-                        "downloads at once",
-                        "more at once can be faster, but youtube may block your connection for a while if you go too high.",
+                        t("downloads at once"),
+                        t("more at once can be faster, but youtube may block your connection for a while if you go too high."),
                         select("simultaneous", &SIMULTANEOUS, s.simultaneous, view.clone(), |this, v, _, _| this.settings.simultaneous = v),
                         cx,
                     ))
                     .child(field(
-                        "sign-in cookies",
-                        "uses your browser's logged-in cookies, so private, age-restricted and members-only videos work. they never leave this computer.",
+                        t("sign-in cookies"),
+                        t("uses your browser's logged-in cookies, so private, age-restricted and members-only videos work. they never leave this computer."),
                         select("cookies", &BROWSERS, s.cookies_from, view.clone(), |this, v, _, _| this.settings.cookies_from = v),
                         cx,
                     ))
                     .child(field(
-                        "speed limit",
-                        "per download. leaves room for everything else on your connection.",
+                        t("speed limit"),
+                        t("per download. leaves room for everything else on your connection."),
                         select("speed", &LIMITS, s.speed_limit, view.clone(), |this, v, _, _| this.settings.speed_limit = v),
                         cx,
                     )),
                 column()
                     .child(field(
-                        "parts at once",
-                        "for sites that send video in small parts. more parts can make those downloads faster.",
+                        t("parts at once"),
+                        t("for sites that send video in small parts. more parts can make those downloads faster."),
                         select("fragments", &FRAGMENTS, s.fragments, view.clone(), |this, v, _, _| this.settings.fragments = v),
                         cx,
                     ))
                     .child(field(
-                        "connection",
-                        "if youtube blocks your downloads, try forcing ipv4 or ipv6.",
+                        t("connection"),
+                        t("if youtube blocks your downloads, try forcing ipv4 or ipv6."),
                         select("ip", &IPS, s.ip_version, view.clone(), |this, v, _, _| this.settings.ip_version = v),
                         cx,
                     ))
                     .child(field(
-                        "system",
-                        "sites change often, so an old yt-dlp stops working. turn this off only if an update broke something.",
+                        t("system"),
+                        t("sites change often, so old dependencies stop working. turn this off only if an update broke something."),
                         div()
                             .flex()
                             .flex_col()
                             .gap_4()
                             // Only macOS has caffeinate; hide the switch where it would do nothing
                             .when(cfg!(target_os = "macos"), |col| {
-                                col.child(toggle("awake", "keep the computer awake while downloading", s.keep_awake, view.clone(), |this, on| this.settings.keep_awake = on))
+                                col.child(toggle("awake", t("keep the computer awake while downloading"), s.keep_awake, view.clone(), |this, on| this.settings.keep_awake = on))
                             })
-                            .child(toggle("update", "update yt-dlp when lupo starts", s.update_ytdlp, view, |this, on| this.settings.update_ytdlp = on)),
+                            .child(toggle("update", t("update lupo and its dependencies on start"), s.update_ytdlp, view, |this, on| this.settings.update_ytdlp = on)),
                         cx,
                     )),
             ),
@@ -483,7 +509,7 @@ impl Lupo {
                 Button::new(("section", ix))
                     .ghost()
                     .icon(section_icon(ix))
-                    .label(*name)
+                    .label(t(name))
                     .selected(ix == self.section)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = ix;
@@ -493,25 +519,26 @@ impl Lupo {
         let header = div()
             .flex()
             .items_center()
-            .child(div().flex_1().text_2xl().font_weight(FontWeight::SEMIBOLD).child("settings"))
+            .child(div().flex_1().text_2xl().font_weight(FontWeight::SEMIBOLD).child(t("settings")))
             .child(
                 Button::new("reset")
                     .outline()
                     .icon(Lucide::RotateCcw)
-                    .label("reset to default")
+                    .label(t("reset to default"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.settings = Settings::default();
                         apply_theme(this.settings.theme, window, cx);
+                        this.apply_language(window, cx);
                         this.save();
                         cx.notify();
                     })),
             );
         let (left, right) = self.section_columns(cx);
         let theme = cx.theme();
-        // Wrapped so the page is a plain Div like the downloads page
-        div().size_full().child(div()
+        let options = div()
             .id("settings-page")
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .px_10()
             .py_8()
@@ -520,15 +547,21 @@ impl Lupo {
             .gap_6()
             .child(header)
             .child(tabs)
-            .child(
-                div()
-                    .flex()
-                    .gap_10()
-                    .child(left)
-                    .child(div().w(px(1.)).bg(theme.border))
-                    .child(right),
-            )
-            .child(div().text_xs().text_color(theme.muted_foreground).child(concat!("changes save automatically · lupo v", env!("CARGO_PKG_VERSION")))))
+            .child(div().flex().gap_10().child(left).child(div().w(px(1.)).bg(theme.border)).child(right));
+        // Pinned to the bottom of the window, not trailing after the last option
+        let footer = div()
+            .flex_shrink_0()
+            .flex()
+            .justify_between()
+            .px_10()
+            .py_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(t("changes save automatically"))
+            .child(concat!("lupo v", env!("CARGO_PKG_VERSION")));
+        div().size_full().flex().flex_col().child(options).child(footer)
     }
 }
 
@@ -557,7 +590,15 @@ pub(crate) const CHOICES: &[(&str, Option<&[&str]>)] = &[
     ("file_date", Some(&DATES)),
     ("write_thumbnail", None),
     ("update_ytdlp", None),
+    ("language", Some(&LANGUAGES)),
 ];
+
+/// The setting values shown through `t`, for the translation test.
+#[cfg(test)]
+pub(crate) fn translated_choices() -> Vec<&'static str> {
+    let words = ["no limit", "none", "all", "auto"];
+    THEMES.into_iter().chain(FILENAMES).chain(AFTER).chain(DATES).chain(SPONSOR).chain(SECTIONS).chain(words).collect()
+}
 
 /// Any valid combination of settings.
 #[cfg(test)]

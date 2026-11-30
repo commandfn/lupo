@@ -32,6 +32,7 @@ Version: $version
 Architecture: $deb
 Maintainer: commandfn <commandfn@users.noreply.github.com>
 Depends: libc6 (>= 2.35), libfontconfig1, libfreetype6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libvulkan1, mesa-vulkan-drivers | nvidia-driver, curl, unzip, ca-certificates
+Recommends: fonts-noto-cjk
 Section: video
 Priority: optional
 Homepage: https://github.com/commandfn/lupo
@@ -51,6 +52,7 @@ Summary: Video and audio downloader
 License: MIT
 URL: https://github.com/commandfn/lupo
 Requires: curl, unzip, ca-certificates, vulkan-loader, mesa-vulkan-drivers, libxkbcommon-x11
+Recommends: google-noto-sans-cjk-fonts
 %description
 Downloads videos and audio from YouTube and many other sites.
 %install
