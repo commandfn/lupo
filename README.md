@@ -20,7 +20,25 @@ https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
 - Clean, responsive UI — no frameworks, no build step
 - Single Python file backend
 
-## Quick Start
+## Desktop App
+
+A native app for macOS, Linux and Windows. It needs nothing else installed: on first start it downloads its own yt-dlp, ffmpeg and Deno, and keeps yt-dlp up to date.
+
+macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex
+```
+
+Run the same command again to update. Builds are on the [releases page](https://github.com/commandfn/lupo/releases). Linux builds are x86_64 and use X11 (Wayland desktops run them through XWayland).
+
+## Quick Start (web app)
 
 ```bash
 brew install yt-dlp ffmpeg    # or apt install ffmpeg && pip install yt-dlp
