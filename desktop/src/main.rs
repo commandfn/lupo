@@ -841,15 +841,15 @@ impl Lupo {
                         let muted = cx.theme().muted_foreground;
                         list.items_center().justify_center().gap_5().child(
                             div()
-                                .size(px(112.))
+                                .size(px(80.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(20.))
+                                .rounded(px(14.))
                                 .border_2()
                                 .border_dashed()
                                 .border_color(cx.theme().border)
-                                .child(Icon::new(Lucide::ArrowDown).with_size(px(48.)).text_color(muted)),
+                                .child(Icon::new(Lucide::ArrowDown).with_size(px(32.)).text_color(muted)),
                         ).child(
                             div()
                                 .text_base()
