@@ -838,10 +838,22 @@ impl Lupo {
                     .gap_2()
                     .children(rows)
                     .when(count == 0, |list| {
-                        list.items_center().justify_center().child(
+                        let muted = cx.theme().muted_foreground;
+                        list.items_center().justify_center().gap_5().child(
                             div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
+                                .size(px(112.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(20.))
+                                .border_2()
+                                .border_dashed()
+                                .border_color(cx.theme().border)
+                                .child(Icon::new(Lucide::ArrowDown).with_size(px(48.)).text_color(muted)),
+                        ).child(
+                            div()
+                                .text_base()
+                                .text_color(muted)
                                 .child(if !self.query.is_empty() {
                                     "nothing matches the search"
                                 } else if self.tab == 3 {
