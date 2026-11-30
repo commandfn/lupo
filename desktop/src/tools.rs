@@ -88,8 +88,8 @@ fn sources() -> [(&'static str, Vec<String>, Vec<String>); 3] {
     ]
 }
 
-/// Installs whatever is missing and updates yt-dlp. Blocking; returns one line per failure.
-pub fn ensure() -> Vec<String> {
+/// Installs whatever is missing and, if `update`, updates yt-dlp. Blocking; returns one line per failure.
+pub fn ensure(update: bool) -> Vec<String> {
     let Some(dir) = dir() else { return vec!["no app folder".into()] };
     let mut errors = Vec::new();
     for (tool, files, urls) in sources() {
@@ -100,7 +100,7 @@ pub fn ensure() -> Vec<String> {
             errors.push(format!("{tool}: {e}"));
         }
     }
-    if let Some(ytdlp) = binary("yt-dlp", YTDLP) {
+    if let Some(ytdlp) = binary("yt-dlp", YTDLP).filter(|_| update) {
         let _ = Command::new(ytdlp).arg("-U").output();
     }
     errors

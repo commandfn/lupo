@@ -28,6 +28,14 @@ pub struct Settings {
     pub keep_awake: bool,
     pub cookies_from: &'static str,
     pub notify: bool,
+    pub after_download: &'static str,
+    pub playlist_folder: bool,
+    pub speed_limit: &'static str,
+    pub fragments: &'static str,
+    pub ip_version: &'static str,
+    pub file_date: &'static str,
+    pub write_thumbnail: bool,
+    pub update_ytdlp: bool,
 }
 
 impl Default for Settings {
@@ -47,13 +55,26 @@ impl Default for Settings {
             keep_awake: true,
             cookies_from: "none",
             notify: true,
+            after_download: "nothing",
+            playlist_folder: true,
+            speed_limit: "no limit",
+            fragments: "1",
+            ip_version: "auto",
+            file_date: "download time",
+            write_thumbnail: false,
+            update_ytdlp: true,
         }
     }
 }
 
 const SECTIONS: [&str; 4] = ["general", "downloads", "metadata", "advanced"];
 const THEMES: [&str; 3] = ["auto", "light", "dark"];
-const FILENAMES: [&str; 2] = ["title", "uploader - title"];
+const FILENAMES: [&str; 4] = ["title", "uploader - title", "date - title", "title [id]"];
+const AFTER: [&str; 2] = ["nothing", "show in folder"];
+const LIMITS: [&str; 5] = ["no limit", "1 MB/s", "5 MB/s", "10 MB/s", "50 MB/s"];
+const FRAGMENTS: [&str; 4] = ["1", "4", "8", "16"];
+const IPS: [&str; 3] = ["auto", "ipv4", "ipv6"];
+const DATES: [&str; 2] = ["download time", "upload date"];
 const CODECS: [&str; 4] = ["h264", "h265", "av1", "vp9"];
 const SPONSOR: [&str; 3] = ["keep", "mark as chapters", "remove"];
 const BITRATES: [&str; 5] = ["320", "256", "192", "128", "96"];
@@ -123,6 +144,14 @@ impl Settings {
             keep_awake: flag(saved, "keep_awake", d.keep_awake),
             cookies_from: pick(saved, "cookies_from", &BROWSERS, d.cookies_from),
             notify: flag(saved, "notify", d.notify),
+            after_download: pick(saved, "after_download", &AFTER, d.after_download),
+            playlist_folder: flag(saved, "playlist_folder", d.playlist_folder),
+            speed_limit: pick(saved, "speed_limit", &LIMITS, d.speed_limit),
+            fragments: pick(saved, "fragments", &FRAGMENTS, d.fragments),
+            ip_version: pick(saved, "ip_version", &IPS, d.ip_version),
+            file_date: pick(saved, "file_date", &DATES, d.file_date),
+            write_thumbnail: flag(saved, "write_thumbnail", d.write_thumbnail),
+            update_ytdlp: flag(saved, "update_ytdlp", d.update_ytdlp),
         }
     }
 }
@@ -132,10 +161,11 @@ impl Lupo {
     pub fn save(&self) {
         let s = &self.settings;
         let text = format!(
-            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\none_click={}\nkind={}\nquality={}\nvideo_format={}\naudio_format={}\nsave_to={}\n",
+            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\none_click={}\nkind={}\nquality={}\nvideo_format={}\naudio_format={}\nsave_to={}\n",
             s.theme, s.filename, s.codec, s.subtitles, s.sponsorblock, s.audio_bitrate, s.loudnorm,
             s.embed_metadata, s.embed_thumbnail, s.embed_chapters, s.simultaneous, s.keep_awake,
-            s.cookies_from, s.notify, self.one_click, self.kind.label(), self.quality,
+            s.cookies_from, s.notify, s.after_download, s.playlist_folder, s.speed_limit, s.fragments,
+            s.ip_version, s.file_date, s.write_thumbnail, s.update_ytdlp, self.one_click, self.kind.label(), self.quality,
             self.video_format, self.audio_format, self.save_to.display(),
         );
         if let Some(path) = settings_path() {
@@ -259,8 +289,14 @@ impl Lupo {
                     ))
                     .child(field(
                         "file name",
-                        "title: Never Gonna Give You Up.mp4\nuploader - title: Rick Astley - Never Gonna Give You Up.mp4",
+                        "title: Never Gonna Give You Up.mp4\nuploader - title: Rick Astley - Never Gonna Give You Up.mp4\ndate - title: 2009-10-25 - Never Gonna Give You Up.mp4\ntitle [id]: Never Gonna Give You Up [dQw4w9WgXcQ].mp4",
                         select("filename", &FILENAMES, s.filename, view.clone(), |this, v, _, _| this.settings.filename = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "when a download finishes",
+                        "show in folder opens the file's folder with the file selected.",
+                        select("after", &AFTER, s.after_download, view.clone(), |this, v, _, _| this.settings.after_download = v),
                         cx,
                     )),
                 column().child(field(
@@ -292,7 +328,14 @@ impl Lupo {
                         ),
                     cx,
                 ))
-                .child(toggle("notify", "notify me when a download finishes", s.notify, view, |this, on| this.settings.notify = on)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(toggle("playlist-folder", "put each playlist in its own folder", s.playlist_folder, view.clone(), |this, on| this.settings.playlist_folder = on))
+                        .child(toggle("notify", "notify me when a download finishes", s.notify, view, |this, on| this.settings.notify = on)),
+                ),
             ),
             1 => (
                 column()
@@ -331,23 +374,29 @@ impl Lupo {
             2 => (
                 column().child(field(
                     "embed in the file",
-                    "",
+                    "cover art is skipped for webm and wav files, and chapters for wav files, because those formats can't hold them.",
                     div()
                         .flex()
                         .flex_col()
                         .gap_4()
                         .child(toggle("metadata", "title, uploader and date", s.embed_metadata, view.clone(), |this, on| this.settings.embed_metadata = on))
                         .child(toggle("thumbnail", "thumbnail as cover art", s.embed_thumbnail, view.clone(), |this, on| this.settings.embed_thumbnail = on))
-                        .child(toggle("chapters", "chapters", s.embed_chapters, view, |this, on| this.settings.embed_chapters = on)),
+                        .child(toggle("chapters", "chapters", s.embed_chapters, view.clone(), |this, on| this.settings.embed_chapters = on)),
                     cx,
                 )),
-                column().child(
-                    div()
-                        .text_xs()
-                        .line_height(px(18.))
-                        .text_color(cx.theme().muted_foreground)
-                        .child("cover art is skipped for webm and wav files, and chapters for wav files, because those formats can't hold them."),
-                ),
+                column()
+                    .child(field(
+                        "file date",
+                        "the date your file browser shows for the file.",
+                        select("file-date", &DATES, s.file_date, view.clone(), |this, v, _, _| this.settings.file_date = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "also save",
+                        "",
+                        toggle("write-thumbnail", "the thumbnail as a .jpg next to the file", s.write_thumbnail, view, |this, on| this.settings.write_thumbnail = on),
+                        cx,
+                    )),
             ),
             _ => (
                 column()
@@ -362,13 +411,37 @@ impl Lupo {
                         "uses your browser's logged-in cookies, so private, age-restricted and members-only videos work. they never leave this computer.",
                         select("cookies", &BROWSERS, s.cookies_from, view.clone(), |this, v, _, _| this.settings.cookies_from = v),
                         cx,
+                    ))
+                    .child(field(
+                        "speed limit",
+                        "per download. leaves room for everything else on your connection.",
+                        select("speed", &LIMITS, s.speed_limit, view.clone(), |this, v, _, _| this.settings.speed_limit = v),
+                        cx,
                     )),
-                column().child(field(
-                    "system",
-                    "",
-                    toggle("awake", "keep the computer awake while downloading", s.keep_awake, view, |this, on| this.settings.keep_awake = on),
-                    cx,
-                )),
+                column()
+                    .child(field(
+                        "parts at once",
+                        "for sites that send video in small parts. more parts can make those downloads faster.",
+                        select("fragments", &FRAGMENTS, s.fragments, view.clone(), |this, v, _, _| this.settings.fragments = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "connection",
+                        "if youtube blocks your downloads, try forcing ipv4 or ipv6.",
+                        select("ip", &IPS, s.ip_version, view.clone(), |this, v, _, _| this.settings.ip_version = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "system",
+                        "sites change often, so an old yt-dlp stops working. turn this off only if an update broke something.",
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(toggle("awake", "keep the computer awake while downloading", s.keep_awake, view.clone(), |this, on| this.settings.keep_awake = on))
+                            .child(toggle("update", "update yt-dlp when lupo starts", s.update_ytdlp, view, |this, on| this.settings.update_ytdlp = on)),
+                        cx,
+                    )),
             ),
         }
     }

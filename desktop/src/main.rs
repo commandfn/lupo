@@ -40,6 +40,8 @@ fn main() {
                     size(px(1040.), px(660.)),
                     cx,
                 ))),
+                // Narrower than the default width and the title bar runs out of room for its buttons
+                window_min_size: Some(size(px(1040.), px(560.))),
                 // Lupo draws its own flat title bar; macOS keeps the rounded corners and shadow
                 titlebar: Some(TitlebarOptions {
                     title: Some("Lupo".into()),
@@ -165,7 +167,8 @@ impl Lupo {
             pending: None,
             ytdlp_ready: false,
         };
-        let update = cx.background_executor().spawn(async { tools::ensure() });
+        let update_ytdlp = this.settings.update_ytdlp;
+        let update = cx.background_executor().spawn(async move { tools::ensure(update_ytdlp) });
         cx.spawn(async move |this, cx| {
             let result = update.await;
             this.update(cx, |this, cx| {
@@ -218,6 +221,9 @@ impl Lupo {
             item.reported = true;
             let job = item.job.lock().unwrap();
             let title = if job.title.is_empty() { item.url.clone() } else { job.title.clone() };
+            if let (State::Done(path), "show in folder") = (&job.state, self.settings.after_download) {
+                reveal(path);
+            }
             let note = match &job.state {
                 State::Done(_) if self.settings.notify => toast(Lucide::CircleCheck, |t| t.success, Some("downloaded".into()), title),
                 State::Failed(err) => toast(Lucide::CircleX, |t| t.danger, Some(title.into()), err.clone()),
@@ -253,7 +259,11 @@ impl Lupo {
         job.lock().unwrap().thumb = thumb;
         let audio = kind == Kind::Audio;
         let format = if audio { self.audio_format } else { self.video_format };
-        let req = download::Request { url: url.clone(), audio, height, format, dir: self.save_to.clone() };
+        let dir = match &playlist {
+            Some(name) if self.settings.playlist_folder => self.save_to.join(download::safe_folder(name)),
+            _ => self.save_to.clone(),
+        };
+        let req = download::Request { url: url.clone(), audio, height, format, dir };
         self.items.insert(
             0,
             Item {
@@ -461,7 +471,8 @@ pub(crate) fn picker(
         .small()
         .dropdown_caret(true)
         .child(div().text_color(muted).child(label))
-        .child(div().child(value))
+        // The button's gap is narrower than a space; ml_1 makes "label value" read as two words
+        .child(div().ml_1().child(value))
         .dropdown_menu(move |mut menu: PopupMenu, _, _| {
             for &choice in choices {
                 let view = view.clone();
@@ -580,7 +591,7 @@ impl Lupo {
                     .small()
                     .icon(Lucide::Folder)
                     .child(div().text_color(cx.theme().muted_foreground).child("save to"))
-                    .child(div().child(self.folder_name()))
+                    .child(div().ml_1().child(self.folder_name()))
                     .tooltip(self.save_to.display().to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
             )
@@ -783,7 +794,8 @@ impl Lupo {
     fn title_bar(&self, cx: &mut Context<Self>) -> Div {
         let toolbar = (self.page == Page::Downloads).then(|| self.toolbar(cx));
         let theme = cx.theme();
-        let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().small().icon(icon);
+        // A child icon instead of .icon(), so the icon keeps its own size
+        let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().w(px(40.)).h(px(32.)).child(Icon::new(icon).with_size(px(16.)));
         div()
             .h(px(48.))
             .flex_shrink_0()

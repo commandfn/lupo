@@ -27,7 +27,12 @@ pub struct Request {
 
 /// Same flags as build_command() in app.py, plus progress output for the list rows.
 pub fn args(req: &Request, s: &Settings) -> Vec<String> {
-    let name = if s.filename == "title" { "%(title).150B" } else { "%(uploader).60B - %(title).150B" };
+    let name = match s.filename {
+        "uploader - title" => "%(uploader).60B - %(title).150B",
+        "date - title" => "%(upload_date>%Y-%m-%d)s - %(title).150B",
+        "title [id]" => "%(title).150B [%(id)s]",
+        _ => "%(title).150B",
+    };
     let mut a: Vec<String> = [
         "--no-playlist",
         "--newline",
@@ -53,6 +58,23 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
 
     if s.cookies_from != "none" {
         a.extend(["--cookies-from-browser".into(), s.cookies_from.into()]);
+    }
+    if let Some(rate) = s.speed_limit.strip_suffix(" MB/s") {
+        a.extend(["--limit-rate".into(), format!("{rate}M")]);
+    }
+    if s.fragments != "1" {
+        a.extend(["--concurrent-fragments".into(), s.fragments.into()]);
+    }
+    match s.ip_version {
+        "ipv4" => a.push("--force-ipv4".into()),
+        "ipv6" => a.push("--force-ipv6".into()),
+        _ => {}
+    }
+    if s.file_date == "download time" {
+        a.push("--no-mtime".into());
+    }
+    if s.write_thumbnail {
+        a.extend(["--write-thumbnail".into(), "--convert-thumbnails".into(), "jpg".into()]);
     }
 
     let final_ext = req.format;
@@ -134,6 +156,17 @@ pub type Handle = Arc<Mutex<Option<Child>>>;
 const MISSING: &str = "couldn't run yt-dlp. check your internet connection and restart lupo";
 
 /// Starts yt-dlp on a thread and keeps `shared` up to date. Kill the handle's child to stop it.
+/// A playlist title as one folder name: no path separators, no characters Windows rejects, no ".." escape.
+pub fn safe_folder(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
+        .take(100)
+        .collect();
+    let cleaned = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if cleaned.is_empty() { "playlist".into() } else { cleaned.into() }
+}
+
 pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
     let handle: Handle = Arc::default();
     shared.lock().unwrap().state = State::Running;
@@ -381,6 +414,17 @@ mod tests {
         assert!(subs.contains(&"vi.*,-live_chat".into()));
         let mark = args(&req(false, "mp4"), &Settings { sponsorblock: "mark as chapters", embed_chapters: false, ..Default::default() });
         assert!(mark.contains(&"--sponsorblock-mark".into()) && mark.contains(&"--embed-chapters".into()));
+
+        let fast = args(&req(false, "mp4"), &Settings { speed_limit: "5 MB/s", fragments: "4", ip_version: "ipv4", file_date: "upload date", ..Default::default() });
+        assert!(fast.contains(&"5M".into()) && fast.contains(&"4".into()) && fast.contains(&"--force-ipv4".into()));
+        assert!(!fast.contains(&"--no-mtime".into()) && args(&req(false, "mp4"), &Settings::default()).contains(&"--no-mtime".into()));
+    }
+
+    #[test]
+    fn folders() {
+        assert_eq!(safe_folder("../../etc"), "_.._etc");
+        assert_eq!(safe_folder(".."), "playlist");
+        assert_eq!(safe_folder("Mix: a/b?"), "Mix_ a_b_");
     }
 
     #[test]
@@ -422,7 +466,7 @@ mod tests {
 #[test]
 #[ignore]
 fn real_download() {
-    assert_eq!(crate::tools::ensure(), Vec::<String>::new());
+    assert_eq!(crate::tools::ensure(true), Vec::<String>::new());
     let dir = std::env::temp_dir().join("lupo-test");
     std::fs::remove_dir_all(&dir).ok(); // an existing file is skipped without progress
     std::fs::create_dir_all(&dir).unwrap();
