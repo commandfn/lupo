@@ -489,22 +489,15 @@ impl Lupo {
             .child(
                 Switch::new("one-click")
                     .checked(self.one_click)
-                    .tooltip("smart mode: download right away with these settings, no dialog")
+                    .tooltip("smart mode: paste link downloads right away with these settings, no dialog")
                     .on_change(cx.listener(|this, on: &bool, _, cx| {
                         this.one_click = *on;
                         this.save();
                         cx.notify();
                     })),
             )
-            .when(!self.one_click, |bar| {
-                bar.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("smart mode: download links in one click"),
-                )
-            })
-            .when(self.one_click, |bar| {
+            // Smart mode downloads with these right away; otherwise they are the dialog's starting choices
+            .map(|bar| {
                 bar.child(picker(
                     "kind",
                     "download",
