@@ -1,16 +1,16 @@
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, Theme, ThemeMode,
+    ActiveTheme as _, Icon, Selectable as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     switch::Switch,
-    tab::{Tab, TabBar},
 };
 use gpui_kit::{
-    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::{Lupo, picker};
+use crate::Lupo;
 
 /// Same choices as the web app's settings, so both send the same options to yt-dlp.
 pub struct Settings {
@@ -148,7 +148,6 @@ impl Lupo {
 }
 
 fn section_icon(ix: usize) -> Icon {
-    use gpui_kit::assets::IconName as Lucide;
     Icon::new(match ix {
         0 => Lucide::SunMoon,
         1 => Lucide::Download,
@@ -180,280 +179,256 @@ pub fn apply_theme(choice: &str, window: &mut Window, cx: &mut App) {
 
 type Apply = fn(&mut Lupo, &'static str, &mut Window, &mut Context<Lupo>);
 
-/// A row of mutually exclusive choices (the web app's segmented control).
-fn segmented(
+/// A bordered dropdown showing the current value.
+fn select(
     id: &'static str,
     choices: &'static [&'static str],
     current: &'static str,
     view: WeakEntity<Lupo>,
     apply: Apply,
 ) -> impl IntoElement {
-    TabBar::new(id)
-        .segmented()
-        .w_full()
-        .selected_index(choices.iter().position(|c| *c == current).unwrap_or(0))
-        .on_click(move |ix: &usize, window, cx| {
-            let choice = choices[*ix];
-            view.update(cx, |this, cx| {
-                apply(this, choice, window, cx);
-                this.save();
-                cx.notify();
-            })
-            .ok();
+    Button::new(id)
+        .outline()
+        .dropdown_caret(true)
+        .label(current)
+        .min_w(px(160.))
+        .dropdown_menu(move |mut menu: PopupMenu, _, _| {
+            for &choice in choices {
+                let view = view.clone();
+                menu = menu.item(PopupMenuItem::new(choice).checked(choice == current).on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        apply(this, choice, window, cx);
+                        this.save();
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+            }
+            menu
         })
-        .children(choices.iter().map(|c| Tab::new().label(*c).flex_1()))
 }
 
-fn block(title: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
+/// Bold label, the control under it, then a muted hint.
+fn field(title: &'static str, hint: &'static str, control: impl IntoElement, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
+        .items_start()
         .gap_2()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .child(control)
         .when(!hint.is_empty(), |b| {
-            b.child(
-                div()
-                    .text_xs()
-                    .line_height(px(18.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(hint),
-            )
+            b.child(div().text_xs().line_height(px(18.)).text_color(cx.theme().muted_foreground).child(hint))
         })
 }
 
-/// Label on the left, control on the right, in a bordered row.
-fn row(label: &'static str, control: impl IntoElement, cx: &App) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .px_3()
-        .py_2()
-        .min_h(px(44.))
-        .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(label)
-        .child(control)
+/// Switch first, then its label, like the reference design.
+fn toggle(id: &'static str, label: &'static str, on: bool, view: WeakEntity<Lupo>, apply: fn(&mut Lupo, bool)) -> Div {
+    div().flex().items_center().gap_3().child(Switch::new(id).checked(on).on_change(move |on: &bool, _, cx| {
+        let on = *on;
+        view.update(cx, |this, cx| {
+            apply(this, on);
+            this.save();
+            cx.notify();
+        })
+        .ok();
+    }))
+    .child(div().text_sm().child(label))
 }
 
-fn toggle(
-    id: &'static str,
-    label: &'static str,
-    on: bool,
-    view: WeakEntity<Lupo>,
-    apply: fn(&mut Lupo, bool),
-    cx: &App,
-) -> Div {
-    row(
-        label,
-        Switch::new(id).checked(on).on_change(move |on: &bool, _, cx| {
-            let on = *on;
-            view.update(cx, |this, cx| {
-                apply(this, on);
-                this.save();
-                cx.notify();
-            })
-            .ok();
-        }),
-        cx,
-    )
+fn column() -> Div {
+    div().flex_1().min_w_0().flex().flex_col().gap_6()
 }
 
 impl Lupo {
-    fn section_body(&self, view: WeakEntity<Lupo>, cx: &App) -> Div {
+    fn section_columns(&self, cx: &mut Context<Self>) -> (Div, Div) {
+        let view = cx.entity().downgrade();
         let s = &self.settings;
-        let body = div().flex().flex_col().gap_6();
         match self.section {
-            0 => body
-                .child(block(
-                    "theme",
-                    "auto follows your computer's light or dark mode.",
-                    segmented("theme", &THEMES, s.theme, view.clone(), |this, v, window, cx| {
-                        this.settings.theme = v;
-                        apply_theme(v, window, cx);
-                    }),
-                    cx,
-                ))
-                .child(block(
-                    "file name",
-                    "title: \"Never Gonna Give You Up.mp4\"\nuploader - title: \"Rick Astley - Never Gonna Give You Up.mp4\"",
-                    segmented("filename", &FILENAMES, s.filename, view, |this, v, _, _| {
-                        this.settings.filename = v
-                    }),
-                    cx,
-                )),
-            1 => body
-                .child(block(
-                    "video codec",
-                    "h264 plays everywhere (youtube offers it up to 1080p). h265 makes smaller files. av1 gives the best quality per size. vp9 is close to av1. resolution comes first: if a video isn't offered in your codec, the next one is used.",
-                    segmented("codec", &CODECS, s.codec, view.clone(), |this, v, _, _| {
-                        this.settings.codec = v
-                    }),
-                    cx,
-                ))
-                .child(block(
-                    "subtitles",
-                    "embeds the uploader's subtitles in this language, if the video has them.",
-                    row(
-                        "preferred subtitle language",
-                        picker("subtitles", "", s.subtitles.into(), &SUBTITLES, s.subtitles, view.clone(), |this, v| {
-                            this.settings.subtitles = v
-                        }, cx),
+            0 => (
+                column()
+                    .child(field(
+                        "theme",
+                        "auto follows your computer's light or dark mode.",
+                        select("theme", &THEMES, s.theme, view.clone(), |this, v, window, cx| {
+                            this.settings.theme = v;
+                            apply_theme(v, window, cx);
+                        }),
                         cx,
-                    ),
-                    cx,
-                ))
-                .child(block(
-                    "sponsor segments",
-                    "youtube only. finds paid promotions, self-promotion and subscribe reminders in the community sponsorblock list.",
-                    segmented("sponsorblock", &SPONSOR, s.sponsorblock, view.clone(), |this, v, _, _| {
-                        this.settings.sponsorblock = v
-                    }),
-                    cx,
-                ))
-                .child(block(
-                    "audio bitrate",
-                    "used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have.",
-                    segmented("bitrate", &BITRATES, s.audio_bitrate, view.clone(), |this, v, _, _| {
-                        this.settings.audio_bitrate = v
-                    }),
-                    cx,
-                ))
-                .child(block(
-                    "loudness",
-                    "ffmpeg brings every track to the same loudness as streaming apps (-14 LUFS).",
-                    toggle("loudnorm", "even out loudness", s.loudnorm, view, |this, on| this.settings.loudnorm = on, cx),
-                    cx,
-                )),
-            2 => body.child(block(
-                "file metadata",
-                "cover art is skipped for webm and wav files, and chapters for flac and wav files, which can't hold them.",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(toggle("metadata", "embed title, uploader and date", s.embed_metadata, view.clone(), |this, on| this.settings.embed_metadata = on, cx))
-                    .child(toggle("thumbnail", "embed thumbnail as cover art", s.embed_thumbnail, view.clone(), |this, on| this.settings.embed_thumbnail = on, cx))
-                    .child(toggle("chapters", "embed chapters", s.embed_chapters, view, |this, on| this.settings.embed_chapters = on, cx)),
-                cx,
-            )),
-            _ => body
-                .child(block(
-                    "downloads at once",
-                    "more at once can be faster, but youtube may block your connection for a while if you go too high.",
-                    segmented("simultaneous", &SIMULTANEOUS, s.simultaneous, view.clone(), |this, v, _, _| {
-                        this.settings.simultaneous = v
-                    }),
-                    cx,
-                ))
-                .child(block(
-                    "sign-in cookies",
-                    "uses your browser's logged-in cookies, so private, age-restricted and members-only videos work. they stay on this computer.",
-                    row(
-                        "use cookies from",
-                        picker("cookies", "", s.cookies_from.into(), &BROWSERS, s.cookies_from, view.clone(), |this, v| {
-                            this.settings.cookies_from = v
-                        }, cx),
+                    ))
+                    .child(field(
+                        "file name",
+                        "title: Never Gonna Give You Up.mp4\nuploader - title: Rick Astley - Never Gonna Give You Up.mp4",
+                        select("filename", &FILENAMES, s.filename, view.clone(), |this, v, _, _| this.settings.filename = v),
                         cx,
-                    ),
+                    )),
+                column().child(field(
+                    "download folder",
+                    "",
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .px_3()
+                                .py_1p5()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .truncate()
+                                .child(self.save_to.display().to_string()),
+                        )
+                        .child(
+                            Button::new("browse")
+                                .outline()
+                                .icon(Lucide::FolderOpen)
+                                .label("browse")
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                        ),
                     cx,
                 ))
-                .child(block(
-                    "system",
+                .child(toggle("notify", "notify me when a download finishes", s.notify, view, |this, on| this.settings.notify = on)),
+            ),
+            1 => (
+                column()
+                    .child(field(
+                        "video codec",
+                        "h264 plays everywhere (youtube offers it up to 1080p). h265 makes smaller files. av1 gives the best quality per size. vp9 is close to av1. if a video isn't offered in your codec, the next one is used.",
+                        select("codec", &CODECS, s.codec, view.clone(), |this, v, _, _| this.settings.codec = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "subtitles",
+                        "embeds the uploader's subtitles in this language, if the video has them.",
+                        select("subtitles", &SUBTITLES, s.subtitles, view.clone(), |this, v, _, _| this.settings.subtitles = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "sponsor segments",
+                        "youtube only. paid promotions, self-promotion and subscribe reminders, from the community sponsorblock list.",
+                        select("sponsorblock", &SPONSOR, s.sponsorblock, view.clone(), |this, v, _, _| this.settings.sponsorblock = v),
+                        cx,
+                    )),
+                column()
+                    .child(field(
+                        "audio bitrate",
+                        "used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have.",
+                        select("bitrate", &BITRATES, s.audio_bitrate, view.clone(), |this, v, _, _| this.settings.audio_bitrate = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "loudness",
+                        "ffmpeg brings every track to the loudness streaming apps use (-14 LUFS).",
+                        toggle("loudnorm", "even out loudness", s.loudnorm, view, |this, on| this.settings.loudnorm = on),
+                        cx,
+                    )),
+            ),
+            2 => (
+                column().child(field(
+                    "embed in the file",
                     "",
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
-                        .child(toggle("awake", "keep the computer awake while downloading", s.keep_awake, view.clone(), |this, on| this.settings.keep_awake = on, cx))
-                        .child(toggle("notify", "notify me when a download finishes", s.notify, view, |this, on| this.settings.notify = on, cx)),
+                        .gap_4()
+                        .child(toggle("metadata", "title, uploader and date", s.embed_metadata, view.clone(), |this, on| this.settings.embed_metadata = on))
+                        .child(toggle("thumbnail", "thumbnail as cover art", s.embed_thumbnail, view.clone(), |this, on| this.settings.embed_thumbnail = on))
+                        .child(toggle("chapters", "chapters", s.embed_chapters, view, |this, on| this.settings.embed_chapters = on)),
                     cx,
                 )),
+                column().child(
+                    div()
+                        .text_xs()
+                        .line_height(px(18.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child("cover art is skipped for webm and wav files, and chapters for wav files, because those formats can't hold them."),
+                ),
+            ),
+            _ => (
+                column()
+                    .child(field(
+                        "downloads at once",
+                        "more at once can be faster, but youtube may block your connection for a while if you go too high.",
+                        select("simultaneous", &SIMULTANEOUS, s.simultaneous, view.clone(), |this, v, _, _| this.settings.simultaneous = v),
+                        cx,
+                    ))
+                    .child(field(
+                        "sign-in cookies",
+                        "uses your browser's logged-in cookies, so private, age-restricted and members-only videos work. they never leave this computer.",
+                        select("cookies", &BROWSERS, s.cookies_from, view.clone(), |this, v, _, _| this.settings.cookies_from = v),
+                        cx,
+                    )),
+                column().child(field(
+                    "system",
+                    "",
+                    toggle("awake", "keep the computer awake while downloading", s.keep_awake, view, |this, on| this.settings.keep_awake = on),
+                    cx,
+                )),
+            ),
         }
     }
 
-    pub fn settings_overlay(&self, cx: &mut Context<Self>) -> Div {
-        let view = cx.entity().downgrade();
+    pub fn settings_page(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let sidebar = div()
-            .w(px(200.))
-            .flex_shrink_0()
+        let tabs = div()
             .flex()
-            .flex_col()
             .gap_1()
-            .p_3()
-            .bg(theme.secondary)
-            .border_r_1()
+            .pb_2()
+            .border_b_1()
             .border_color(theme.border)
-            .child(
-                div()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(concat!("v", env!("CARGO_PKG_VERSION"))))
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("settings")),
-            )
             .children(SECTIONS.iter().enumerate().map(|(ix, name)| {
                 Button::new(("section", ix))
                     .ghost()
-                    .w_full()
-                    // Button centers .icon/.label, so lay them out in a full-width row instead
-                    .child(div().w_full().flex().items_center().gap_2().child(section_icon(ix)).child(*name))
+                    .icon(section_icon(ix))
+                    .label(*name)
                     .selected(ix == self.section)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = ix;
                         cx.notify();
                     }))
             }));
-
-        let content = div()
-            .flex_1()
-            .min_w_0()
+        let header = div()
+            .flex()
+            .items_center()
+            .child(div().flex_1().text_2xl().font_weight(FontWeight::SEMIBOLD).child("settings"))
+            .child(
+                Button::new("reset")
+                    .outline()
+                    .icon(Lucide::RotateCcw)
+                    .label("reset to default")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.settings = Settings::default();
+                        apply_theme(this.settings.theme, window, cx);
+                        this.save();
+                        cx.notify();
+                    })),
+            );
+        let (left, right) = self.section_columns(cx);
+        let theme = cx.theme();
+        // Wrapped so the page is a plain Div like the downloads page
+        div().size_full().child(div()
+            .id("settings-page")
+            .size_full()
+            .overflow_y_scroll()
+            .px_10()
+            .py_8()
             .flex()
             .flex_col()
+            .gap_6()
+            .child(header)
+            .child(tabs)
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_6()
-                    .pt_5()
-                    .pb_2()
-                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(SECTIONS[self.section]))
-                    .child(
-                        Button::new("close-settings")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.settings_open = false;
-                                cx.notify();
-                            })),
-                    ),
+                    .gap_10()
+                    .child(left)
+                    .child(div().w(px(1.)).bg(theme.border))
+                    .child(right),
             )
-            .child(
-                div()
-                    .id("settings-body")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px_6()
-                    .pt_2()
-                    .pb_6()
-                    .child(self.section_body(view, cx)),
-            );
-
-        crate::modal(
-            div()
-                .w(px(780.))
-                .h(px(540.))
-                .flex()
-                .child(sidebar)
-                .child(content),
-            |this| this.settings_open = false,
-            cx,
-        )
+            .child(div().text_xs().text_color(theme.muted_foreground).child(concat!("changes save automatically · lupo v", env!("CARGO_PKG_VERSION")))))
     }
 }

@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, Theme, WindowExt as _,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     notification::Notification,
@@ -38,9 +38,11 @@ fn main() {
                     size(px(1040.), px(660.)),
                     cx,
                 ))),
+                // Lupo draws its own flat title bar; macOS keeps the rounded corners and shadow
                 titlebar: Some(TitlebarOptions {
                     title: Some("Lupo".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: None,
                 }),
                 ..Default::default()
             };
@@ -68,6 +70,12 @@ impl Kind {
             Kind::Audio => "audio",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Downloads,
+    Settings,
 }
 
 const KINDS: [&str; 2] = ["video", "audio"];
@@ -110,7 +118,7 @@ pub struct Lupo {
     tab: usize,
     items: Vec<Item>,
     settings: settings::Settings,
-    settings_open: bool,
+    page: Page,
     section: usize,
     pending: Option<dialog::Pending>,
     /// Lupo's yt-dlp copy has been installed or updated (or that failed and PATH is used)
@@ -132,7 +140,7 @@ impl Lupo {
             tab: 0,
             items: Vec::new(),
             settings: settings::Settings::from_saved(&saved),
-            settings_open: false,
+            page: Page::Downloads,
             section: 0,
             pending: None,
             ytdlp_ready: false,
@@ -151,6 +159,7 @@ impl Lupo {
             .ok();
         })
         .detach();
+        window.set_native_titlebar_visibility(false);
         if this.settings.theme != "auto" {
             settings::apply_theme(this.settings.theme, window, cx);
         }
@@ -401,7 +410,6 @@ impl Lupo {
             .gap_2()
             .px_4()
             .py_2p5()
-            .bg(cx.theme().secondary)
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
@@ -475,16 +483,6 @@ impl Lupo {
                         .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
                 )
             })
-            .child(div().flex_1())
-            .child(
-                Button::new("settings")
-                    .ghost()
-                    .icon(Lucide::Settings)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings_open = true;
-                        cx.notify();
-                    })),
-            )
     }
 
     fn row(&self, ix: usize, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
@@ -607,21 +605,16 @@ impl Lupo {
     }
 }
 
-impl Render for Lupo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Lupo {
+    fn downloads_page(&self, cx: &mut Context<Self>) -> Div {
         let count = self.visible().count();
         let toolbar = self.toolbar(cx);
-        let settings = self.settings_open.then(|| self.settings_overlay(cx));
-        let dialog = self.pending.is_some().then(|| self.dialog(cx));
         let ixs: Vec<usize> = self.visible().map(|(ix, _)| ix).collect();
         let rows: Vec<_> = ixs.into_iter().map(|ix| self.row(ix, &self.items[ix], cx).into_any_element()).collect();
         div()
             .size_full()
-            .relative()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
             .child(toolbar)
             .child(
                 div()
@@ -670,7 +663,77 @@ impl Render for Lupo {
                         )
                     }),
             )
-            .children(settings)
+    }
+
+    /// Flat title bar: drag area plus minimize, zoom and close.
+    fn title_bar(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let control = |id: &'static str, icon: Lucide| Button::new(id).ghost().small().icon(icon);
+        div()
+            .h(px(40.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .pl_4()
+            .pr_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .when(self.page == Page::Settings, |bar| {
+                bar.child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .mr_2()
+                        .child(control("back", Lucide::ArrowLeft).tooltip("back to downloads").on_click(cx.listener(|this, _, _, cx| {
+                            this.page = Page::Downloads;
+                            cx.notify();
+                        }))),
+                )
+            })
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("lupo"))
+            .child(div().text_sm().text_color(theme.muted_foreground).px_2().child("/"))
+            .child(div().text_sm().text_color(theme.muted_foreground).child(match self.page {
+                Page::Downloads => "downloads",
+                Page::Settings => "settings",
+            }))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    // Keep clicks on the buttons from starting a window drag
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        control("settings", Lucide::SlidersHorizontal)
+                            .tooltip("settings")
+                            .selected(self.page == Page::Settings)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.page = if this.page == Page::Settings { Page::Downloads } else { Page::Settings };
+                                cx.notify();
+                            })),
+                    )
+                    .child(control("minimize", Lucide::Minus).on_click(|_, window, _| window.minimize_window()))
+                    .child(control("zoom", Lucide::Maximize2).on_click(|_, window, _| window.zoom_window()))
+                    .child(control("close", Lucide::X).on_click(|_, _, cx| cx.quit())),
+            )
+    }
+}
+
+impl Render for Lupo {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title_bar = self.title_bar(cx);
+        let page = match self.page {
+            Page::Downloads => self.downloads_page(cx),
+            Page::Settings => self.settings_page(cx),
+        };
+        let dialog = self.pending.is_some().then(|| self.dialog(cx));
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(div().flex_1().min_w_0().flex().flex_col().child(title_bar).child(div().flex_1().min_h_0().child(page)))
             .children(dialog)
     }
 }
