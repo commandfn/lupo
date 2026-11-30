@@ -5,7 +5,7 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
 };
 use gpui_kit::{
-    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -52,11 +52,100 @@ impl Default for Settings {
 }
 
 const SECTIONS: [&str; 4] = ["general", "downloads", "metadata", "advanced"];
+const THEMES: [&str; 3] = ["auto", "light", "dark"];
+const FILENAMES: [&str; 2] = ["title", "uploader - title"];
+const CODECS: [&str; 4] = ["h264", "h265", "av1", "vp9"];
+const SPONSOR: [&str; 3] = ["keep", "mark as chapters", "remove"];
+const BITRATES: [&str; 5] = ["320", "256", "192", "128", "96"];
+const SIMULTANEOUS: [&str; 5] = ["1", "2", "4", "6", "8"];
 const SUBTITLES: [&str; 16] = [
     "none", "all", "english", "tiếng việt", "español", "français", "deutsch", "português",
     "русский", "日本語", "한국어", "中文", "indonesia", "ไทย", "हिन्दी", "العربية",
 ];
+/// yt-dlp language codes, in the same order as SUBTITLES
+const SUBTITLE_CODES: [&str; 16] = [
+    "none", "all", "en", "vi", "es", "fr", "de", "pt", "ru", "ja", "ko", "zh", "id", "th", "hi", "ar",
+];
 const BROWSERS: [&str; 6] = ["none", "chrome", "safari", "firefox", "edge", "brave"];
+
+pub fn subtitle_code(name: &str) -> &'static str {
+    SUBTITLES.iter().position(|s| *s == name).map_or("none", |i| SUBTITLE_CODES[i])
+}
+
+/// The saved file is `key=value` lines; values are only ever matched against the tables above.
+pub type Saved = std::collections::HashMap<String, String>;
+
+/// Where Lupo keeps its settings and its own copy of yt-dlp.
+pub fn app_dir() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("APPDATA"))?);
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Lupo")
+    } else if cfg!(windows) {
+        home.join("Lupo")
+    } else {
+        home.join(".config/lupo")
+    })
+}
+
+fn settings_path() -> Option<std::path::PathBuf> {
+    Some(app_dir()?.join("settings.txt"))
+}
+
+pub fn load() -> Saved {
+    let text = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect()
+}
+
+/// The saved value if it is one of `choices`, else `default`.
+pub fn pick(saved: &Saved, key: &str, choices: &[&'static str], default: &'static str) -> &'static str {
+    saved.get(key).and_then(|v| choices.iter().find(|c| *c == v)).copied().unwrap_or(default)
+}
+
+fn flag(saved: &Saved, key: &str, default: bool) -> bool {
+    saved.get(key).map_or(default, |v| v == "true")
+}
+
+impl Settings {
+    pub fn from_saved(saved: &Saved) -> Self {
+        let d = Self::default();
+        Self {
+            theme: pick(saved, "theme", &THEMES, d.theme),
+            filename: pick(saved, "filename", &FILENAMES, d.filename),
+            codec: pick(saved, "codec", &CODECS, d.codec),
+            subtitles: pick(saved, "subtitles", &SUBTITLES, d.subtitles),
+            sponsorblock: pick(saved, "sponsorblock", &SPONSOR, d.sponsorblock),
+            audio_bitrate: pick(saved, "audio_bitrate", &BITRATES, d.audio_bitrate),
+            loudnorm: flag(saved, "loudnorm", d.loudnorm),
+            embed_metadata: flag(saved, "embed_metadata", d.embed_metadata),
+            embed_thumbnail: flag(saved, "embed_thumbnail", d.embed_thumbnail),
+            embed_chapters: flag(saved, "embed_chapters", d.embed_chapters),
+            simultaneous: pick(saved, "simultaneous", &SIMULTANEOUS, d.simultaneous),
+            keep_awake: flag(saved, "keep_awake", d.keep_awake),
+            cookies_from: pick(saved, "cookies_from", &BROWSERS, d.cookies_from),
+            notify: flag(saved, "notify", d.notify),
+        }
+    }
+}
+
+impl Lupo {
+    /// Writes the settings and the toolbar choices; called after every change.
+    pub fn save(&self) {
+        let s = &self.settings;
+        let text = format!(
+            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\none_click={}\nkind={}\nquality={}\nvideo_format={}\naudio_format={}\nsave_to={}\n",
+            s.theme, s.filename, s.codec, s.subtitles, s.sponsorblock, s.audio_bitrate, s.loudnorm,
+            s.embed_metadata, s.embed_thumbnail, s.embed_chapters, s.simultaneous, s.keep_awake,
+            s.cookies_from, s.notify, self.one_click, self.kind.label(), self.quality,
+            self.video_format, self.audio_format, self.save_to.display(),
+        );
+        if let Some(path) = settings_path() {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).ok();
+            }
+            std::fs::write(path, text).ok();
+        }
+    }
+}
 
 fn section_icon(ix: usize) -> Icon {
     use gpui_kit::assets::IconName as Lucide;
@@ -107,6 +196,7 @@ fn segmented(
             let choice = choices[*ix];
             view.update(cx, |this, cx| {
                 apply(this, choice, window, cx);
+                this.save();
                 cx.notify();
             })
             .ok();
@@ -163,6 +253,7 @@ fn toggle(
             let on = *on;
             view.update(cx, |this, cx| {
                 apply(this, on);
+                this.save();
                 cx.notify();
             })
             .ok();
@@ -180,7 +271,7 @@ impl Lupo {
                 .child(block(
                     "theme",
                     "auto follows your computer's light or dark mode.",
-                    segmented("theme", &["auto", "light", "dark"], s.theme, view.clone(), |this, v, window, cx| {
+                    segmented("theme", &THEMES, s.theme, view.clone(), |this, v, window, cx| {
                         this.settings.theme = v;
                         apply_theme(v, window, cx);
                     }),
@@ -189,7 +280,7 @@ impl Lupo {
                 .child(block(
                     "file name",
                     "title: \"Never Gonna Give You Up.mp4\"\nuploader - title: \"Rick Astley - Never Gonna Give You Up.mp4\"",
-                    segmented("filename", &["title", "uploader - title"], s.filename, view, |this, v, _, _| {
+                    segmented("filename", &FILENAMES, s.filename, view, |this, v, _, _| {
                         this.settings.filename = v
                     }),
                     cx,
@@ -198,7 +289,7 @@ impl Lupo {
                 .child(block(
                     "video codec",
                     "h264 plays everywhere (youtube offers it up to 1080p). h265 makes smaller files. av1 gives the best quality per size. vp9 is close to av1. resolution comes first: if a video isn't offered in your codec, the next one is used.",
-                    segmented("codec", &["h264", "h265", "av1", "vp9"], s.codec, view.clone(), |this, v, _, _| {
+                    segmented("codec", &CODECS, s.codec, view.clone(), |this, v, _, _| {
                         this.settings.codec = v
                     }),
                     cx,
@@ -218,7 +309,7 @@ impl Lupo {
                 .child(block(
                     "sponsor segments",
                     "youtube only. finds paid promotions, self-promotion and subscribe reminders in the community sponsorblock list.",
-                    segmented("sponsorblock", &["keep", "mark as chapters", "remove"], s.sponsorblock, view.clone(), |this, v, _, _| {
+                    segmented("sponsorblock", &SPONSOR, s.sponsorblock, view.clone(), |this, v, _, _| {
                         this.settings.sponsorblock = v
                     }),
                     cx,
@@ -226,7 +317,7 @@ impl Lupo {
                 .child(block(
                     "audio bitrate",
                     "used when converting to mp3, m4a or opus. a higher bitrate can't add detail the source doesn't have.",
-                    segmented("bitrate", &["320", "256", "192", "128", "96"], s.audio_bitrate, view.clone(), |this, v, _, _| {
+                    segmented("bitrate", &BITRATES, s.audio_bitrate, view.clone(), |this, v, _, _| {
                         this.settings.audio_bitrate = v
                     }),
                     cx,
@@ -253,7 +344,7 @@ impl Lupo {
                 .child(block(
                     "downloads at once",
                     "more at once can be faster, but youtube may block your connection for a while if you go too high.",
-                    segmented("simultaneous", &["1", "2", "4", "6", "8"], s.simultaneous, view.clone(), |this, v, _, _| {
+                    segmented("simultaneous", &SIMULTANEOUS, s.simultaneous, view.clone(), |this, v, _, _| {
                         this.settings.simultaneous = v
                     }),
                     cx,
@@ -354,35 +445,15 @@ impl Lupo {
                     .child(self.section_body(view, cx)),
             );
 
-        // Backdrop: a click outside the panel closes it
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.overlay)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.settings_open = false;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .w(px(780.))
-                    .h(px(540.))
-                    .max_w_full()
-                    .flex()
-                    .overflow_hidden()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(sidebar)
-                    .child(content),
-            )
+        crate::modal(
+            div()
+                .w(px(780.))
+                .h(px(540.))
+                .flex()
+                .child(sidebar)
+                .child(content),
+            |this| this.settings_open = false,
+            cx,
+        )
     }
 }

@@ -1,20 +1,25 @@
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
+    ActiveTheme as _, Icon, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    notification::Notification,
     progress::Progress,
     switch::Switch,
     tab::{Tab, TabBar},
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, path::PathBuf, process::Command, time::Duration};
 
+mod dialog;
+mod download;
 mod settings;
 
+use download::{Handle, Shared, State};
 use gpui_kit::{
-    App, AppContext as _, Bounds, FontWeight, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
+    App, AppContext as _, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
+    WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 
 fn main() {
@@ -39,7 +44,7 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Lupo::new()))
+            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Lupo::new(window, cx)))
                 .expect("failed to open window");
         });
 }
@@ -65,85 +70,101 @@ impl Kind {
     }
 }
 
+const KINDS: [&str; 2] = ["video", "audio"];
 const QUALITIES: [&str; 8] = ["best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p"];
 const VIDEO_FORMATS: [&str; 3] = ["mp4", "webm", "mkv"];
 const AUDIO_FORMATS: [&str; 6] = ["mp3", "m4a", "opus", "flac", "wav", "original"];
 const TABS: [&str; 4] = ["all", "video", "audio", "playlists"];
 
-struct Item {
-    title: SharedString,
-    uploader: SharedString,
-    seconds: u32,
-    size_mb: f32,
-    ext: &'static str,
-    quality: &'static str,
-    kind: Kind,
-    /// None once the download has finished
-    progress: Option<f32>,
+/// "1080p" -> Some(1080), "best" -> None
+fn height(quality: &str) -> Option<u32> {
+    quality.trim_end_matches('p').parse().ok()
 }
 
-struct Lupo {
+struct Item {
+    url: String,
+    kind: Kind,
+    /// "1080p", "best", "192 kbps"... shown in the row
+    quality: String,
+    ext: &'static str,
+    args: Vec<String>,
+    job: Shared,
+    child: Option<Handle>,
+    /// The finished toast was shown
+    reported: bool,
+}
+
+impl Item {
+    fn finished(&self) -> bool {
+        matches!(self.job.lock().unwrap().state, State::Done(_) | State::Failed(_) | State::Stopped)
+    }
+}
+
+pub struct Lupo {
     one_click: bool,
     kind: Kind,
     quality: &'static str,
     video_format: &'static str,
     audio_format: &'static str,
-    save_to: SharedString,
+    save_to: PathBuf,
     tab: usize,
     items: Vec<Item>,
     settings: settings::Settings,
     settings_open: bool,
     section: usize,
+    pending: Option<dialog::Pending>,
+    /// Lupo's yt-dlp copy has been installed or updated (or that failed and PATH is used)
+    ytdlp_ready: bool,
 }
 
 impl Lupo {
-    fn new() -> Self {
-        // ponytail: sample rows until the yt-dlp backend is wired in
-        let items = vec![
-            Item {
-                title: "$250,000 Hunger Games In Real Life".into(),
-                uploader: "MrBeast".into(),
-                seconds: 1253,
-                size_mb: 412.7,
-                ext: "mp4",
-                quality: "1080p",
-                kind: Kind::Video,
-                progress: Some(0.42),
-            },
-            Item {
-                title: "1 A.M Study Session [lofi hip hop]".into(),
-                uploader: "Lofi Girl".into(),
-                seconds: 3600,
-                size_mb: 82.4,
-                ext: "mp3",
-                quality: "192kbps",
-                kind: Kind::Audio,
-                progress: None,
-            },
-            Item {
-                title: "Minecraft Beaten In 53 Seconds [FWR]".into(),
-                uploader: "HanabiYaki".into(),
-                seconds: 89,
-                size_mb: 18.3,
-                ext: "mp4",
-                quality: "720p",
-                kind: Kind::Video,
-                progress: None,
-            },
-        ];
-        Self {
-            one_click: false,
-            kind: Kind::Video,
-            quality: "1080p",
-            video_format: "mp4",
-            audio_format: "mp3",
-            save_to: "Downloads".into(),
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved = settings::load();
+        let pick = |key, choices: &[&'static str], default| settings::pick(&saved, key, choices, default);
+        let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default());
+        let this = Self {
+            one_click: saved.get("one_click").is_some_and(|v| v == "true"),
+            kind: if pick("kind", &KINDS, "video") == "audio" { Kind::Audio } else { Kind::Video },
+            quality: pick("quality", &QUALITIES, "1080p"),
+            video_format: pick("video_format", &VIDEO_FORMATS, "mp4"),
+            audio_format: pick("audio_format", &AUDIO_FORMATS, "mp3"),
+            save_to: saved.get("save_to").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or(home.join("Downloads")),
             tab: 0,
-            items,
-            settings: settings::Settings::default(),
+            items: Vec::new(),
+            settings: settings::Settings::from_saved(&saved),
             settings_open: false,
             section: 0,
+            pending: None,
+            ytdlp_ready: false,
+        };
+        let update = cx.background_executor().spawn(async { download::ensure_ytdlp() });
+        cx.spawn(async move |this, cx| {
+            let result = update.await;
+            this.update(cx, |this, cx| {
+                this.ytdlp_ready = true;
+                if let Err(err) = result {
+                    eprintln!("yt-dlp update: {err}");
+                }
+                this.pump();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        if this.settings.theme != "auto" {
+            settings::apply_theme(this.settings.theme, window, cx);
         }
+        // Copies download progress from the worker threads into the view
+        cx.spawn_in(window, async move |this: WeakEntity<Lupo>, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                if this.update_in(cx, |this, window, cx| this.tick(window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        this
     }
 
     fn visible(&self) -> impl Iterator<Item = (usize, &Item)> {
@@ -154,9 +175,160 @@ impl Lupo {
             _ => true,
         })
     }
+
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for item in self.items.iter_mut().filter(|i| i.child.is_some() && !i.reported) {
+            changed = true;
+            if !item.finished() {
+                continue;
+            }
+            item.reported = true;
+            let job = item.job.lock().unwrap();
+            let title = if job.title.is_empty() { item.url.clone() } else { job.title.clone() };
+            let note = match &job.state {
+                State::Done(_) if self.settings.notify => Notification::success(title).title("downloaded"),
+                State::Failed(err) => Notification::error(err.clone()).title(title),
+                _ => continue,
+            };
+            // ponytail: in-app toast only; OS notifications need the app bundle (later)
+            window.push_notification(note, cx);
+        }
+        self.pump();
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Starts queued downloads while fewer than "downloads at once" are running.
+    fn pump(&mut self) {
+        if !self.ytdlp_ready {
+            return;
+        }
+        let limit: usize = self.settings.simultaneous.parse().unwrap_or(2);
+        let mut running = self.items.iter().filter(|i| i.child.is_some() && !i.finished()).count();
+        for item in self.items.iter_mut().filter(|i| i.child.is_none()) {
+            if running >= limit {
+                break;
+            }
+            item.child = Some(download::start(item.args.clone(), item.job.clone(), self.settings.keep_awake));
+            running += 1;
+        }
+    }
+
+    fn enqueue(&mut self, url: String, kind: Kind, height: Option<u32>) {
+        let audio = kind == Kind::Audio;
+        let format = if audio { self.audio_format } else { self.video_format };
+        let req = download::Request { url: url.clone(), audio, height, format, dir: self.save_to.clone() };
+        self.items.insert(
+            0,
+            Item {
+                quality: match (audio, height) {
+                    (true, _) if format == "original" => "original".into(),
+                    (true, _) => format!("{} kbps", self.settings.audio_bitrate),
+                    (false, Some(h)) => format!("{h}p"),
+                    (false, None) => "best".into(),
+                },
+                ext: format,
+                args: download::args(&req, &self.settings),
+                url,
+                kind,
+                job: Shared::default(),
+                child: None,
+                reported: false,
+            },
+        );
+        self.pump();
+    }
+
+    /// Smart mode on: download right away with the toolbar choices. Off: open the dialog first.
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+        let urls: Vec<String> = text
+            .split_whitespace()
+            .filter(|w| w.starts_with("https://") || w.starts_with("http://"))
+            .map(String::from)
+            .collect();
+        match &urls[..] {
+            [] => window.push_notification(Notification::warning("copy a video link first, then press paste link"), cx),
+            [url] if !self.one_click => self.open_dialog(url.clone(), cx),
+            _ => {
+                for url in urls {
+                    self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("save here".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(mut dirs))) = picked.await
+                && let Some(dir) = dirs.pop()
+            {
+                this.update(cx, |this, cx| {
+                    this.save_to = dir;
+                    this.save();
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn folder_name(&self) -> SharedString {
+        self.save_to.file_name().map_or("…".into(), |n| n.to_string_lossy().into_owned().into())
+    }
+}
+
+/// Shows the file in Finder / Explorer.
+fn reveal(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(windows)]
+    let _ = Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn();
+}
+
+/// Dimmed backdrop with a centered panel; a click outside the panel calls `close`.
+pub(crate) fn modal(panel: Div, close: fn(&mut Lupo), cx: &mut Context<Lupo>) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.overlay)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                close(this);
+                cx.notify();
+            }),
+        )
+        .child(
+            panel
+                .max_w_full()
+                .overflow_hidden()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+        )
 }
 
 /// A 4K-style toolbar picker: dim label, bright value, caret, popup menu of choices.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn picker(
     id: &'static str,
     label: &'static str,
@@ -183,6 +355,7 @@ pub(crate) fn picker(
                         .on_click(move |_, _, cx| {
                             view.update(cx, |this, cx| {
                                 apply(this, choice);
+                                this.save();
                                 cx.notify();
                             })
                             .ok();
@@ -193,19 +366,32 @@ pub(crate) fn picker(
         })
 }
 
-fn duration(seconds: u32) -> String {
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+fn duration(seconds: f64) -> String {
+    let s = seconds as u64;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+fn bytes(b: f64) -> String {
+    match b {
+        b if b >= 1e9 => format!("{:.1} GB", b / 1e9),
+        b if b >= 1e6 => format!("{:.1} MB", b / 1e6),
+        b => format!("{:.0} KB", b / 1e3),
+    }
+}
+
+fn time_left(seconds: f64) -> String {
+    match seconds as u64 {
+        s if s >= 3600 => format!("{}h {}m left", s / 3600, s / 60 % 60),
+        s if s >= 60 => format!("{} min left", s.div_ceil(60)),
+        s => format!("{s}s left"),
+    }
 }
 
 impl Lupo {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity().downgrade();
-        let format = match self.kind {
-            Kind::Video => self.video_format,
-            Kind::Audio => self.audio_format,
-        };
-        let (formats, current_format): (&'static [&'static str], _) = match self.kind {
+        let (formats, format): (&'static [&'static str], _) = match self.kind {
             Kind::Video => (&VIDEO_FORMATS, self.video_format),
             Kind::Audio => (&AUDIO_FORMATS, self.audio_format),
         };
@@ -221,67 +407,79 @@ impl Lupo {
             .child(
                 Button::new("paste")
                     .primary()
-                    .icon(IconName::Plus)
+                    .icon(Lucide::Plus)
                     .label("paste link")
-                    .w(px(148.)),
+                    .w(px(148.))
+                    .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
             )
             .child(
                 Switch::new("one-click")
                     .checked(self.one_click)
-                    .tooltip("one-click: download right away with these settings")
+                    .tooltip("smart mode: download right away with these settings, no dialog")
                     .on_change(cx.listener(|this, on: &bool, _, cx| {
                         this.one_click = *on;
+                        this.save();
                         cx.notify();
                     })),
             )
-            .child(picker(
-                "kind",
-                "download",
-                self.kind.label().into(),
-                &["video", "audio"],
-                self.kind.label(),
-                view.clone(),
-                |this, v| this.kind = if v == "audio" { Kind::Audio } else { Kind::Video },
-                cx,
-            ))
-            .when(self.kind == Kind::Video, |bar| {
+            .when(!self.one_click, |bar| {
+                bar.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("smart mode: download links in one click"),
+                )
+            })
+            .when(self.one_click, |bar| {
                 bar.child(picker(
-                    "quality",
-                    "quality",
-                    self.quality.into(),
-                    &QUALITIES,
-                    self.quality,
+                    "kind",
+                    "download",
+                    self.kind.label().into(),
+                    &KINDS,
+                    self.kind.label(),
                     view.clone(),
-                    |this, v| this.quality = v,
+                    |this, v| this.kind = if v == "audio" { Kind::Audio } else { Kind::Video },
                     cx,
                 ))
+                .when(self.kind == Kind::Video, |bar| {
+                    bar.child(picker(
+                        "quality",
+                        "quality",
+                        self.quality.into(),
+                        &QUALITIES,
+                        self.quality,
+                        view.clone(),
+                        |this, v| this.quality = v,
+                        cx,
+                    ))
+                })
+                .child(picker(
+                    "format",
+                    "format",
+                    format.into(),
+                    formats,
+                    format,
+                    view.clone(),
+                    |this, v| match this.kind {
+                        Kind::Video => this.video_format = v,
+                        Kind::Audio => this.audio_format = v,
+                    },
+                    cx,
+                ))
+                .child(
+                    Button::new("save-to")
+                        .ghost()
+                        .small()
+                        .child(div().text_color(cx.theme().muted_foreground).child("save to"))
+                        .child(div().child(self.folder_name()))
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                )
             })
-            .child(picker(
-                "format",
-                "format",
-                format.into(),
-                formats,
-                current_format,
-                view.clone(),
-                |this, v| match this.kind {
-                    Kind::Video => this.video_format = v,
-                    Kind::Audio => this.audio_format = v,
-                },
-                cx,
-            ))
-            .child(
-                Button::new("save-to")
-                    .ghost()
-                    .small()
-                    .dropdown_caret(true)
-                    .child(div().text_color(cx.theme().muted_foreground).child("save to"))
-                    .child(div().child(self.save_to.clone())),
-            )
             .child(div().flex_1())
             .child(
                 Button::new("settings")
                     .ghost()
-                    .icon(IconName::Settings)
+                    .icon(Lucide::Settings)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings_open = true;
                         cx.notify();
@@ -289,17 +487,76 @@ impl Lupo {
             )
     }
 
-    fn row(&self, ix: usize, item: &Item, cx: &App) -> impl IntoElement {
+    fn row(&self, ix: usize, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let mut meta = vec![
-            duration(item.seconds),
-            format!("{:.1} MB", item.size_mb),
-            item.ext.to_uppercase(),
-            item.quality.to_string(),
-        ];
-        if !item.uploader.is_empty() {
-            meta.push(item.uploader.to_string());
-        }
+        let job = item.job.lock().unwrap();
+        let title = if job.title.is_empty() { item.url.clone() } else { job.title.clone() };
+        let (meta, failed) = match &job.state {
+            State::Queued if !self.ytdlp_ready => ("updating yt-dlp…".to_string(), false),
+            State::Queued => ("waiting for a free slot".to_string(), false),
+            State::Running if job.total.is_none() && job.done == 0. => ("starting…".into(), false),
+            State::Running => {
+                let mut m = vec![match job.total {
+                    Some(t) if t > 0. => format!("{:.0}% · {} of {}", job.done / t * 100., bytes(job.done), bytes(t)),
+                    _ => bytes(job.done),
+                }];
+                m.extend(job.eta.map(time_left));
+                m.extend(job.speed.map(|s| format!("{}/s", bytes(s))));
+                (m.join(" · "), false)
+            }
+            State::Done(_) => {
+                let mut m: Vec<String> = job.seconds.map(duration).into_iter().collect();
+                m.extend(job.total.map(bytes));
+                m.extend([item.ext.to_uppercase(), item.quality.clone()]);
+                if !job.uploader.is_empty() {
+                    m.push(job.uploader.clone());
+                }
+                (m.join(" · "), false)
+            }
+            State::Failed(err) => (err.clone(), true),
+            State::Stopped => ("stopped".into(), false),
+        };
+        let progress = match job.state {
+            State::Running => Some(job.total.filter(|t| *t > 0.).map_or(0., |t| job.done / t * 100.)),
+            _ => None,
+        };
+        let done_file = match &job.state {
+            State::Done(path) => Some(path.clone()),
+            _ => None,
+        };
+        let busy = matches!(job.state, State::Queued | State::Running);
+        drop(job);
+
+        let action = if busy {
+            Button::new(("stop", ix)).ghost().small().icon(Lucide::Square).tooltip("stop").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let item = &this.items[ix];
+                    match &item.child {
+                        Some(child) => download::stop(child, &item.job),
+                        None => item.job.lock().unwrap().state = State::Stopped,
+                    }
+                    this.items[ix].child.get_or_insert_default();
+                    cx.notify();
+                },
+            ))
+        } else if let Some(path) = done_file.clone() {
+            Button::new(("show", ix))
+                .ghost()
+                .small()
+                .icon(Lucide::FolderOpen)
+                .tooltip("show in folder")
+                .on_click(move |_, _, _| reveal(&path))
+        } else {
+            Button::new(("retry", ix)).ghost().small().icon(Lucide::RotateCw).tooltip("try again").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let item = &mut this.items[ix];
+                    (item.job, item.child, item.reported) = (Shared::default(), None, false);
+                    this.pump();
+                    cx.notify();
+                },
+            ))
+        };
+
         div()
             .id(("row", ix))
             .flex()
@@ -325,8 +582,8 @@ impl Lupo {
                     .justify_center()
                     .text_color(theme.muted_foreground)
                     .child(Icon::new(match item.kind {
-                        Kind::Video => gpui_kit::assets::IconName::Play,
-                        Kind::Audio => gpui_kit::assets::IconName::Music,
+                        Kind::Video => Lucide::Play,
+                        Kind::Audio => Lucide::Music,
                     })),
             )
             .child(
@@ -336,24 +593,17 @@ impl Lupo {
                     .gap_1()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(item.title.clone()),
-                    )
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(if failed { theme.danger } else { theme.muted_foreground })
                             .truncate()
-                            .child(meta.join(" · ")),
+                            .child(meta),
                     )
-                    .when_some(item.progress, |col, p| {
-                        col.child(Progress::new(("progress", ix)).value(p * 100.))
-                    }),
+                    .when_some(progress, |col, p| col.child(Progress::new(("progress", ix)).value(p as f32))),
             )
+            .child(action)
     }
 }
 
@@ -361,8 +611,10 @@ impl Render for Lupo {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.visible().count();
         let toolbar = self.toolbar(cx);
-        let overlay = self.settings_open.then(|| self.settings_overlay(cx));
-        let rows: Vec<_> = self.visible().map(|(ix, item)| self.row(ix, item, cx)).collect();
+        let settings = self.settings_open.then(|| self.settings_overlay(cx));
+        let dialog = self.pending.is_some().then(|| self.dialog(cx));
+        let ixs: Vec<usize> = self.visible().map(|(ix, _)| ix).collect();
+        let rows: Vec<_> = ixs.into_iter().map(|ix| self.row(ix, &self.items[ix], cx).into_any_element()).collect();
         div()
             .size_full()
             .relative()
@@ -410,10 +662,15 @@ impl Render for Lupo {
                             div()
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("copy a link, then press paste link"),
+                                .child(if self.tab == 3 {
+                                    "playlists are coming soon"
+                                } else {
+                                    "copy a link, then press paste link"
+                                }),
                         )
                     }),
             )
-            .children(overlay)
+            .children(settings)
+            .children(dialog)
     }
 }
