@@ -62,12 +62,34 @@ dog() {
 DOG
 }
 
+# removable <path>: this user can delete it without a password
+removable() {
+  [ -w "$(dirname "$1")" ] && [ -z "$(find "$1" ! -user "$(id -u)" 2>/dev/null | head -n 1)" ]
+}
+
+# ask_password <what>: let the user type their password, then carry on.
+# Fails if they can't or won't (no sudo, wrong password three times, Ctrl+C at the prompt).
+root=''
+ask_password() {
+  [ -z "$root" ] || return 0
+  command -v sudo >/dev/null 2>&1 && (: </dev/tty) 2>/dev/null || return 1
+  [ "$fancy" = 0 ] || printf '\033[?25h'
+  printf '  %s%s needs your password%s\n' "$bold" "$1" "$reset"
+  ok=1
+  sudo -v </dev/tty || ok=0
+  [ "$fancy" = 0 ] || printf '\033[?25l'
+  [ "$ok" = 1 ] && root='sudo -n'
+}
+
 # gone <path...>: delete what exists, adding its size (KB) and a count to the stage's tally
 gone() {
   for path in "$@"; do
     [ -e "$path" ] || [ -L "$path" ] || continue
     kb=$(du -sk "$path" 2>/dev/null | awk '{ print $1 }')
-    rm -rf "$path"
+    if ! rm -rf "$path" 2>/dev/null && ! { [ -n "$root" ] && $root rm -rf "$path"; }; then
+      echo "$path" >>"$tmp/kept"
+      continue
+    fi
     echo "${kb:-0}" >>"$tmp/kb"
     echo "$path" >>"$tmp/removed"
   done
@@ -77,6 +99,7 @@ gone() {
 total_stages=4
 stage() {
   : >"$tmp/removed"
+  : >"$tmp/kept"
   : >"$tmp/note"
   label="[$1/$total_stages] $2"
   "$3" >"$tmp/log" 2>&1 &
@@ -91,16 +114,18 @@ stage() {
   if wait "$job"; then mark="${green}✓${reset}"; else mark="${red}✗${reset}"; fi
   job=''
   count=$(wc -l <"$tmp/removed" | tr -d ' ')
+  kept=$(wc -l <"$tmp/kept" | tr -d ' ')
   if [ -s "$tmp/note" ]; then
     status=$(cat "$tmp/note")
-  elif [ "$count" -gt 0 ]; then
+  elif [ "$count" -gt 0 ] || [ "$kept" -gt 0 ]; then
     status="removed $count"
+    [ "$kept" = 0 ] || status="$status, kept $kept (no password)"
   else
     status="nothing there"
   fi
   [ "$fancy" = 0 ] || printf '\r\033[K'
   printf '  %s %s  %s%s%s\n' "$mark" "$label" "$dim" "$status" "$reset"
-  sed 's/^/      /' "$tmp/removed" | sed "s|$HOME|~|" | while IFS= read -r line; do printf '%s%s%s\n' "$dim" "$line" "$reset"; done
+  { sed 's/^/      /' "$tmp/removed"; sed 's/^/      kept /' "$tmp/kept"; } | sed "s|$HOME|~|" | while IFS= read -r line; do printf '%s%s%s\n' "$dim" "$line" "$reset"; done
 }
 
 os=$(uname -s)
@@ -117,18 +142,28 @@ close_lupo() {
   if [ "$found" = 1 ]; then sleep 1; echo "closed" >"$tmp/note"; else echo "wasn't running" >"$tmp/note"; fi
 }
 
+# Every copy of the app: on macOS what Spotlight knows of plus the installer's places,
+# skipping open .dmg files (read-only). Listed before the stages, to ask for a password first.
+find_apps() {
+  if [ "$os" = Darwin ]; then
+    {
+      mdfind "kMDItemCFBundleIdentifier == '$bundle'" 2>/dev/null || true
+      printf '%s\n' "${LUPO_APPLICATIONS:-/Applications}/Lupo.app" "$HOME/Applications/Lupo.app" "${LUPO_DIR:-/nonexistent}/Lupo.app"
+    } | sort -u | while IFS= read -r app; do
+      case $app in /Volumes/*) continue ;; esac
+      [ ! -d "$app" ] || echo "$app"
+    done
+  else
+    for bin in "$HOME/.local/bin/lupo" "${LUPO_DIR:-/nonexistent}/lupo"; do [ ! -e "$bin" ] || echo "$bin"; done
+  fi
+}
+
 remove_app_mac() {
   lsreg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-  # Every copy macOS knows of (Spotlight), plus the places the installer uses
-  {
-    mdfind "kMDItemCFBundleIdentifier == '$bundle'" 2>/dev/null || true
-    printf '%s\n' "${LUPO_APPLICATIONS:-/Applications}/Lupo.app" "$HOME/Applications/Lupo.app" "${LUPO_DIR:-/nonexistent}/Lupo.app"
-  } | sort -u | while IFS= read -r app; do
-    case $app in /Volumes/*) continue ;; esac # an open .dmg, which is read-only
-    [ -d "$app" ] || continue
+  while IFS= read -r app; do
     [ ! -x "$lsreg" ] || "$lsreg" -u "$app" 2>/dev/null || true # forget it in "Open With"
     gone "$app" "$(dirname "$app")/.lupo-update"
-  done
+  done <"$tmp/apps"
   # A Lupo kept in the Dock would turn into a question mark: take it out
   dock="$HOME/Library/Preferences/com.apple.dock.plist"
   if [ -f "$dock" ]; then
@@ -146,8 +181,7 @@ remove_app_mac() {
 
 remove_app_linux() {
   [ ! -s "$tmp/package" ] || cat "$tmp/package" >>"$tmp/removed"
-  gone "$HOME/.local/bin/lupo" "$HOME/.local/bin/.lupo-update"
-  [ -z "${LUPO_DIR:-}" ] || gone "$LUPO_DIR/lupo" "$LUPO_DIR/.lupo-update"
+  while IFS= read -r bin; do gone "$bin" "$(dirname "$bin")/.lupo-update"; done <"$tmp/apps"
   # AppImages kept in the usual places
   for where in "$HOME" "$HOME/Applications" "$HOME/Downloads" "$HOME/Desktop" "$HOME/.local/bin"; do
     for image in "$where"/lupo-linux-*.AppImage; do gone "$image"; done
@@ -157,12 +191,11 @@ remove_app_linux() {
 remove_package_linux() {
   # The .deb or .rpm, through the package manager (asks for your password)
   if command -v dpkg >/dev/null 2>&1 && dpkg -s lupo >/dev/null 2>&1; then
-    printf '  %sthe lupo package needs your password to remove%s\n' "$dim" "$reset"
-    sudo dpkg --purge lupo >/dev/null && echo "/usr/bin/lupo (deb package)" >>"$tmp/package"
+    ask_password "removing the lupo package" && $root dpkg --purge lupo >/dev/null && echo "/usr/bin/lupo (deb package)" >>"$tmp/package"
   elif command -v rpm >/dev/null 2>&1 && rpm -q lupo >/dev/null 2>&1; then
-    printf '  %sthe lupo package needs your password to remove%s\n' "$dim" "$reset"
-    sudo rpm -e lupo >/dev/null && echo "/usr/bin/lupo (rpm package)" >>"$tmp/package"
+    ask_password "removing the lupo package" && $root rpm -e lupo >/dev/null && echo "/usr/bin/lupo (rpm package)" >>"$tmp/package"
   fi
+  return 0
 }
 
 remove_data() {
@@ -196,6 +229,17 @@ remove_traces() {
 }
 
 banner
+case $os in Darwin | Linux) ;; *)
+  printf '  %s✗ Lupo has no uninstaller for %s%s\n\n' "$red" "$os" "$reset" >&2
+  exit 1
+  ;;
+esac
+# Ask for the password once, up front, if any copy belongs to another account or sits
+# in a folder this user can't change (it carries on without those if they say no)
+find_apps >"$tmp/apps"
+while IFS= read -r app; do
+  removable "$app" || { ask_password "removing $app" || true; break; }
+done <"$tmp/apps"
 case $os in
   Darwin)
     stage 1 "closing Lupo" close_lupo

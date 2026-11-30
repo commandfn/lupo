@@ -163,12 +163,37 @@ else
 fi
 step "unpacking" 92 tar -xzf "$tmp/lupo.tar.gz" -C "$tmp"
 
+# yours <folder> <name>: this user can write the folder and owns any old copy in it
+yours() {
+  [ -d "$1" ] || mkdir -p "$1" 2>/dev/null || return 1
+  [ -w "$1" ] || return 1
+  [ ! -e "$1/$2" ] || [ -z "$(find "$1/$2" ! -user "$(id -u)" 2>/dev/null | head -n 1)" ]
+}
+
+# ask_password <what>: pause the bar, let the user type their password, then carry on.
+# Fails if they can't or won't (no sudo, wrong password three times, Ctrl+C at the prompt).
+root=''
+ask_password() {
+  command -v sudo >/dev/null 2>&1 && (: </dev/tty) 2>/dev/null || return 1
+  [ "$fancy" = 0 ] || printf '\r\033[K\033[?25h'
+  printf '  %s%s needs your password%s\n' "$bold" "$1" "$reset"
+  if sudo -v </dev/tty; then
+    root='sudo -n'
+    [ "$fancy" = 0 ] || printf '\033[?25l'
+    return 0
+  fi
+  [ "$fancy" = 0 ] || printf '\033[?25l'
+  return 1
+}
+
 install_mac() {
-  mkdir -p "$dest"
+  $root mkdir -p "$dest"
   # Close a running copy so the new one is what opens
   pkill -f "$dest/Lupo.app/Contents/MacOS/lupo" 2>/dev/null || true
-  rm -rf "$dest/Lupo.app"
-  mv "$tmp/Lupo.app" "$dest/Lupo.app"
+  $root rm -rf "$dest/Lupo.app"
+  $root mv "$tmp/Lupo.app" "$dest/Lupo.app"
+  # Owned by this user even when installed with the password, so Lupo can update itself
+  [ -z "$root" ] || $root chown -R "$(id -u):$(id -g)" "$dest/Lupo.app"
   # Lupo isn't notarized: clear every extended attribute (the "downloaded from the internet"
   # flag included) so macOS opens it without the Privacy & Security detour, then sign it again
   # on this Mac (codesign refuses a bundle that still has attributes). The download itself was
@@ -178,8 +203,8 @@ install_mac() {
 }
 
 install_linux() {
-  mkdir -p "$dest"
-  install -m 755 "$tmp/lupo" "$dest/lupo"
+  $root mkdir -p "$dest"
+  $root install -m 755 "$tmp/lupo" "$dest/lupo"
   data="${XDG_DATA_HOME:-$HOME/.local/share}"
   mkdir -p "$data/icons/hicolor/256x256/apps" "$data/applications"
   cp "$tmp/icon-256.png" "$data/icons/hicolor/256x256/apps/lupo.png"
@@ -198,10 +223,11 @@ EOF
 opened=0
 if [ "$(uname -s)" = Darwin ]; then
   # /Applications needs no password for most accounts; fall back to the user's own folder
-  dest="${LUPO_DIR:-}"
-  if [ -z "$dest" ]; then
-    dest=/Applications
-    [ -w "$dest" ] || dest="$HOME/Applications"
+  dest="${LUPO_DIR:-/Applications}"
+  if ! yours "$dest" Lupo.app && ! ask_password "installing into $dest"; then
+    # No password: the user's own Applications folder works just as well
+    [ -z "${LUPO_DIR:-}" ] || die "can't write to $dest"
+    dest="$HOME/Applications"
   fi
   step "installing" 97 install_mac
   launch="open \"$dest/Lupo.app\""
@@ -209,6 +235,9 @@ if [ "$(uname -s)" = Darwin ]; then
   if [ -z "${LUPO_NO_OPEN:-}" ] && open "$dest/Lupo.app" 2>/dev/null; then opened=1; fi
 else
   dest="${LUPO_DIR:-$HOME/.local/bin}"
+  if ! yours "$dest" lupo && ! ask_password "installing into $dest"; then
+    die "can't write to $dest"
+  fi
   step "installing" 97 install_linux
   launch="$dest/lupo"
   say "opening Lupo"

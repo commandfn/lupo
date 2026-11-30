@@ -46,9 +46,13 @@ jobs:
         run: $env:LUPO_NO_OPEN = 1; ./install.ps1
       - name: Install with the setup too, then start Lupo so it makes its folders
         run: |
-          $setup = Join-Path $env:TEMP 'lupo-user-setup.exe'
-          Invoke-WebRequest https://github.com/commandfn/lupo/releases/latest/download/lupo-windows-x64-user-setup.exe -OutFile $setup
-          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          # Both setups: just for this user, and for everyone (Program Files, admin)
+          foreach ($name in 'lupo-windows-x64-user-setup.exe', 'lupo-windows-x64-setup.exe') {
+            $setup = Join-Path $env:TEMP $name
+            Invoke-WebRequest "https://github.com/commandfn/lupo/releases/latest/download/$name" -OutFile $setup
+            Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          }
+          if (-not (Test-Path (Join-Path $env:ProgramFiles 'Lupo\lupo.exe'))) { throw 'the setup for everyone installed nothing' }
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\Lupo\lupo.exe'
           Start-Process $exe
           Start-Sleep 20
@@ -63,7 +67,9 @@ jobs:
           $left = @(
             (Join-Path $env:LOCALAPPDATA 'Programs\Lupo'), (Join-Path $env:APPDATA 'Lupo'),
             (Join-Path ([Environment]::GetFolderPath('Programs')) 'Lupo.lnk'), (Join-Path $env:TEMP 'lupo-thumbs'),
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1'
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1',
+            (Join-Path $env:ProgramFiles 'Lupo'), (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Lupo.lnk')
           ) | Where-Object { Test-Path -LiteralPath $_ }
           if ($left) { throw "left behind: $($left -join ', ')" }
           if (Get-Process lupo -ErrorAction SilentlyContinue) { throw 'Lupo is still running' }

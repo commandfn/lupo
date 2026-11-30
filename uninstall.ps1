@@ -34,6 +34,21 @@
         }
     }
 
+    # GoneAsAdmin <paths>: for places only an admin can change. Windows asks first (the admin
+    # prompt); if the user says no, the paths stay and the stage says so.
+    function GoneAsAdmin([string[]]$paths) {
+        $left = @($paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+        if (-not $left) { return }
+        try { Gone $left; return } catch {}
+        $quoted = ($left | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ','
+        try {
+            Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "Remove-Item -LiteralPath $quoted -Recurse -Force"
+        } catch {}
+        foreach ($path in $left) {
+            if (Test-Path -LiteralPath $path) { $ui.note = "kept $path (needs admin)" } else { $ui.removed += $path }
+        }
+    }
+
     # Forget <key> <pattern>: delete the registry values under a key whose names match
     function Forget([string]$key, [string]$pattern) {
         if (-not (Test-Path -LiteralPath $key)) { return }
@@ -95,7 +110,7 @@
         }
         # The one-command install, and anything left in Program Files (that needs admin)
         Gone $programs, $env:LUPO_DIR
-        try { Gone (Join-Path $env:ProgramFiles 'Lupo') } catch { $ui.note = 'a Lupo folder in Program Files needs admin to remove' }
+        GoneAsAdmin (Join-Path $env:ProgramFiles 'Lupo')
     }
 
     Stage 3 'removing dependencies and settings' {
@@ -115,7 +130,7 @@
             Gone @(Get-ChildItem -Path $where -Filter 'lupo-windows-*' -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
         }
         Gone @(Get-ChildItem -Path $env:TEMP -Filter 'lupo-windows-*.zip' -ErrorAction SilentlyContinue | ForEach-Object FullName)
-        try { Gone (Join-Path $everyone 'Lupo.lnk') } catch {} # needs admin; the setup's uninstaller removes it anyway
+        GoneAsAdmin (Join-Path $everyone 'Lupo.lnk') # the setup's uninstaller usually removed it already
 
         # What Windows remembers about lupo.exe and the setup files
         $exe = '\\lupo\.exe|lupo-windows-[^\\]*\.exe'
