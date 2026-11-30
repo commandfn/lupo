@@ -5,13 +5,13 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{Arc, Mutex},
     thread,
 };
 
 use crate::settings::{Settings, subtitle_code};
-use crate::tools::ytdlp;
+use crate::tools::{command, ytdlp};
 
 const SPONSOR_CATEGORIES: &str = "sponsor,selfpromo,interaction";
 // Single-pass EBU R128 loudness to streaming level (-14 LUFS)
@@ -24,6 +24,8 @@ pub struct Request {
     pub height: Option<u32>,
     pub format: &'static str,
     pub dir: PathBuf,
+    /// The dialog's lookup, saved: yt-dlp then skips reading the page again (about 4x faster to start)
+    pub info_json: Option<PathBuf>,
 }
 
 /// Same flags as build_command() in app.py, plus progress output for the list rows.
@@ -128,7 +130,10 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
         a.push("--embed-thumbnail".into());
     }
 
-    a.extend(["--".into(), req.url.clone()]); // "--" stops a URL like "--exec ..." being read as an option
+    match &req.info_json {
+        Some(path) => a.extend(["--load-info-json".into(), path.to_string_lossy().into_owned()]),
+        None => a.extend(["--".into(), req.url.clone()]), // "--" stops a URL like "--exec ..." being read as an option
+    }
     a
 }
 
@@ -190,7 +195,7 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
     #[cfg(target_os = "macos")]
     if keep_awake {
         // caffeinate exits on its own when yt-dlp does
-        let _ = Command::new("caffeinate").args(["-i", "-w", &child.id().to_string()]).spawn();
+        let _ = command("caffeinate").args(["-i", "-w", &child.id().to_string()]).spawn();
     }
     let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     *handle.lock().unwrap() = Some(child);
@@ -284,7 +289,7 @@ pub fn cancel(handle: &Handle, shared: &Shared) {
 pub fn stop_and_save(handle: &Handle) {
     if let Some(child) = handle.lock().unwrap().as_mut() {
         #[cfg(unix)]
-        let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
+        let _ = command("kill").args(["-INT", &child.id().to_string()]).status();
         // ponytail: a child without a console can't get Ctrl+C on Windows; the menu disables this there
         #[cfg(windows)]
         let _ = child.kill();
@@ -337,10 +342,33 @@ pub fn friendly(stderr: &str) -> String {
 }
 
 /// Saves a video's thumbnail into the temp folder (the OS clears it) and returns the file.
+/// Where lookups are kept until the next start. In the app folder, not the shared temp folder,
+/// because the JSON can hold the browser cookies used for the lookup.
+pub fn info_dir() -> Option<PathBuf> {
+    Some(crate::settings::app_dir()?.join("info"))
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// A video id from the site, safe as a file name.
+fn safe_id(id: &str) -> String {
+    id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect()
+}
+
+fn save_info(id: &str, json: &[u8]) -> Option<PathBuf> {
+    let id = safe_id(id);
+    let dir = info_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("{}.json", if id.is_empty() { "video" } else { &id }));
+    std::fs::write(&path, json).ok().map(|_| path)
+}
+
 pub fn thumbnail(id: &str, url: &str) -> Option<PathBuf> {
     // Both come from the video site: keep the id file-name safe, and only fetch web URLs
-    let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
-    if id.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+    let id = safe_id(id);
+    if id.is_empty() || !is_web(url) {
         return None;
     }
     let dir = std::env::temp_dir().join("lupo-thumbs");
@@ -358,6 +386,8 @@ pub struct Info {
     pub title: String,
     pub uploader: String,
     pub seconds: Option<f64>,
+    /// The lookup's JSON, for `Request::info_json`
+    pub info_json: Option<PathBuf>,
     /// (height, fps, approximate bytes with audio), tallest first
     pub qualities: Vec<(u32, Option<f64>, Option<f64>)>,
 }
@@ -401,6 +431,7 @@ pub fn lookup(url: &str, cookies_from: &str) -> Result<Fetched, String> {
     }
     let mut info = parse_info(&j);
     info.thumb = thumbnail(j["id"].as_str().unwrap_or_default(), j["thumbnail"].as_str().unwrap_or_default());
+    info.info_json = save_info(j["id"].as_str().unwrap_or_default(), first);
     Ok(Fetched::Video(info))
 }
 
@@ -415,7 +446,7 @@ fn parse_playlist(j: &serde_json::Value) -> Playlist {
             .filter_map(|e| {
                 // Channel pages list their tabs (videos, shorts) as nested playlists; those can't be downloaded one by one
                 let url = e["url"].as_str().or(e["webpage_url"].as_str())?;
-                (url.starts_with("http") && e["_type"] != "playlist").then(|| Entry {
+                (is_web(url) && e["_type"] != "playlist").then(|| Entry {
                     url: url.into(),
                     title: e["title"].as_str().map_or_else(|| url.into(), String::from),
                     seconds: e["duration"].as_f64(),
@@ -448,6 +479,7 @@ fn parse_info(j: &serde_json::Value) -> Info {
     best.sort_by_key(|f| std::cmp::Reverse(f["height"].as_u64()));
     Info {
         thumb: None,
+        info_json: None,
         title: text(&j["title"]),
         uploader: text(&j["uploader"]),
         seconds: j["duration"].as_f64(),
@@ -467,7 +499,7 @@ mod tests {
     use super::*;
 
     fn req(audio: bool, format: &'static str) -> Request {
-        Request { url: "--exec=evil".into(), audio, height: Some(720), format, dir: "/tmp".into() }
+        Request { url: "--exec=evil".into(), audio, height: Some(720), format, dir: "/tmp".into(), info_json: None }
     }
 
     #[test]
@@ -557,12 +589,12 @@ mod tests {
 #[test]
 #[ignore]
 fn real_download() {
-    assert_eq!(crate::tools::ensure(true), Vec::<String>::new());
+    assert_eq!(crate::tools::ensure(true, &Default::default()).errors, Vec::<String>::new());
     let dir = std::env::temp_dir().join("lupo-test");
     std::fs::remove_dir_all(&dir).ok(); // an existing file is skipped without progress
     std::fs::create_dir_all(&dir).unwrap();
     for (audio, format) in [(false, "mp4"), (true, "mp3")] {
-        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio, height: Some(360), format, dir: dir.clone() };
+        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio, height: Some(360), format, dir: dir.clone(), info_json: None };
         let job = Shared::default();
         let _child = start(args(&req, &Settings::default()), job.clone(), false);
         let mut seen_progress = false;
@@ -588,4 +620,198 @@ fn real_download() {
     let Ok(Fetched::Playlist(list)) = lookup("https://www.youtube.com/@jawed/videos", "none") else { panic!("not a playlist") };
     assert!(list.entries.iter().any(|e| e.title == "Me at the zoo" && e.url.starts_with("https://")));
     assert!(thumbnail("../../etc", "file:///etc/passwd").is_none());
+
+    // Download from the saved lookup vs. from the URL; same file, less time
+    let Ok(Fetched::Video(info)) = lookup("https://www.youtube.com/watch?v=jNQXAC9IVRw", "none") else { panic!("not a video") };
+    let saved = info.info_json.expect("lookup saved its JSON");
+    let mut took = Vec::new();
+    for info_json in [None, Some(saved)] {
+        std::fs::remove_dir_all(&dir).ok();
+        let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio: false, height: Some(240), format: "mp4", dir: dir.clone(), info_json };
+        let (job, t) = (Shared::default(), std::time::Instant::now());
+        let _child = start(args(&req, &Settings::default()), job.clone(), false);
+        loop {
+            thread::sleep(std::time::Duration::from_millis(50));
+            match &job.lock().unwrap().state {
+                State::Done(file) => {
+                    assert!(file.exists());
+                    break;
+                }
+                State::Failed(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        took.push(t.elapsed());
+    }
+    println!("from the url {:?}, from the saved lookup {:?}", took[0], took[1]);
+    assert!(took[1] < took[0]);
+}
+
+/// Each property is a bug that was fixed, or a rule the code relies on without saying so.
+#[cfg(test)]
+mod properties {
+    use super::*;
+    use crate::check::{Rng, cases};
+
+    const FORMATS: [&str; 10] = ["mp4", "mkv", "webm", "mov", "mp3", "m4a", "opus", "flac", "wav", "original"];
+
+    fn request(rng: &mut Rng) -> Request {
+        let url = if rng.coin() { format!("--{}", rng.string(20)) } else { format!("https://{}", rng.string(30)) };
+        let format = *rng.pick(&FORMATS);
+        Request {
+            url,
+            audio: matches!(format, "mp3" | "m4a" | "opus" | "flac" | "wav" | "original"),
+            height: [None, Some(360), Some(1080), Some(4320)][rng.below(4)],
+            format,
+            dir: PathBuf::from(format!("/tmp/{}", rng.string(10))),
+            info_json: rng.coin().then(|| PathBuf::from(format!("/tmp/{}.json", rng.string(8)))),
+        }
+    }
+
+    /// Bug: a pasted "--exec ..." could be read as an option. The page's URL only ever comes
+    /// last, after "--"; a saved lookup replaces it entirely.
+    #[test]
+    fn url_is_never_an_option() {
+        cases(3000, |rng| {
+            let (req, s) = (request(rng), crate::settings::random(rng));
+            let a = args(&req, &s);
+            match &req.info_json {
+                Some(json) => {
+                    assert_eq!(a[a.len() - 2..], ["--load-info-json".to_string(), json.to_string_lossy().into_owned()]);
+                    assert!(!a.contains(&req.url));
+                }
+                None => {
+                    assert_eq!(a[a.len() - 2..], ["--".to_string(), req.url.clone()]);
+                    // The first "--" is the separator (the URL itself may be "--")
+                    assert_eq!(a.iter().position(|x| x == "--"), Some(a.len() - 2));
+                }
+            }
+        });
+    }
+
+    /// Bugs: yt-dlp fails the whole download when asked to put cover art in webm/wav, or
+    /// chapters in wav, or to filter a copied ("original") audio stream.
+    #[test]
+    fn no_flags_the_container_rejects() {
+        cases(3000, |rng| {
+            let (req, s) = (request(rng), crate::settings::random(rng));
+            let a = args(&req, &s);
+            let has = |f: &str| a.iter().any(|x| x == f);
+            if matches!(req.format, "webm" | "wav") {
+                assert!(!has("--embed-thumbnail"), "{}", req.format);
+            }
+            if req.format == "wav" {
+                assert!(!has("--embed-chapters"));
+            }
+            if req.format == "original" {
+                assert!(!has(LOUDNORM) && !has("--audio-format"));
+            }
+            // Only the URL, the output path and the lookup path carry outside text; every other
+            // value comes from the tables
+            let outside = |x: &String| {
+                *x == req.url || x.starts_with(&*req.dir.to_string_lossy()) || req.info_json.as_ref().is_some_and(|j| *x == j.to_string_lossy())
+            };
+            assert!(a.iter().filter(|x| !outside(x)).all(|x| !x.contains(['\n', '\r', '\0'])));
+        });
+    }
+
+    /// Bug class: a playlist title becomes a folder. It must stay one folder inside the
+    /// download folder whatever the site calls the playlist.
+    #[test]
+    fn playlist_folder_stays_inside() {
+        cases(5000, |rng| {
+            let name = rng.string(150);
+            let f = safe_folder(&name);
+            assert!(!f.is_empty() && f != "." && f != "..");
+            assert!(!f.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']), "{f:?}");
+            assert!(!f.chars().any(char::is_control), "{f:?}");
+            assert!(!f.starts_with('.') && !f.ends_with('.') && f.trim() == f, "{f:?}");
+            assert!(f.chars().count() <= 100);
+            assert_eq!(safe_folder(&f), f, "idempotent");
+            let joined = Path::new("/downloads").join(&f);
+            assert_eq!(joined.parent(), Some(Path::new("/downloads")));
+        });
+    }
+
+    #[test]
+    fn ids_are_file_names() {
+        cases(3000, |rng| {
+            let id = safe_id(&rng.string(100));
+            assert!(id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{id:?}");
+        });
+    }
+
+    /// Bug fixed in parse_playlist: "httpx:..." passed a `starts_with("http")` check.
+    #[test]
+    fn playlist_entries_are_web_links() {
+        cases(2000, |rng| {
+            let entries: Vec<serde_json::Value> = (0..rng.below(20))
+                .map(|_| {
+                    let url = match rng.below(4) {
+                        0 => format!("https://{}", rng.string(10)),
+                        1 => format!("http{}", rng.string(10)),
+                        2 => rng.string(10),
+                        _ => format!("file://{}", rng.string(10)),
+                    };
+                    let kind = if rng.coin() { "playlist" } else { "url" };
+                    serde_json::json!({ "url": url, "_type": kind, "title": rng.string(10) })
+                })
+                .collect();
+            let list = parse_playlist(&serde_json::json!({ "entries": entries }));
+            assert!(list.entries.len() <= entries.len());
+            for e in &list.entries {
+                assert!(is_web(&e.url), "{:?}", e.url);
+            }
+        });
+    }
+
+    #[test]
+    fn errors_never_panic_or_go_blank() {
+        cases(3000, |rng| {
+            let stderr: String = (0..rng.below(6)).map(|_| format!("{}\n", rng.string(40))).collect();
+            assert!(!friendly(&stderr).trim().is_empty());
+        });
+    }
+
+    /// Cancel deletes only this download's leftovers: never the finished file, never a file
+    /// of a video whose title merely starts the same way.
+    #[test]
+    fn cancel_keeps_other_files() {
+        let root = std::env::temp_dir().join("lupo-partials-property");
+        cases(300, |rng| {
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap();
+            let stem: String = rng.string(12).chars().filter(|c| !matches!(c, '/' | '\\' | '\0')).collect();
+            let stem = if stem.trim_matches('.').is_empty() { "x".to_string() } else { stem };
+            let ext = *rng.pick(&["mp4", "webm", "mkv", "m4a"]);
+            let ours = [
+                format!("{stem}.{ext}.part"),
+                format!("{stem}.{ext}.ytdl"),
+                format!("{stem}.f{}.{ext}.part-Frag{}", rng.below(400), rng.below(9)),
+                format!("{stem}.f{}.m4a", rng.below(400)),
+            ];
+            let other_stem = format!("{stem}.{}", rng.string(6).replace(['/', '\\', '\0'], "_"));
+            let keep = [
+                format!("{stem}.{ext}"),
+                format!("{other_stem}.{ext}.part"),
+                format!("{stem}x.{ext}.part"),
+                format!("{stem}.{ext}.part.mine"),
+            ];
+            for name in ours.iter().chain(&keep) {
+                let _ = fs::write(root.join(name), "");
+            }
+            remove_partials(&root.join(format!("{stem}.{ext}")));
+            for name in &ours {
+                assert!(!root.join(name).exists(), "left {name:?}");
+            }
+            for name in &keep {
+                // Skip names the stem makes ambiguous: "<stem>.<other>" can itself look like ours
+                let looks_ours = name.strip_prefix(&format!("{stem}.")).is_some_and(|r| r.starts_with('f') || r.starts_with(ext));
+                if !looks_ours {
+                    assert!(root.join(name).exists(), "deleted {name:?}");
+                }
+            }
+        });
+        let _ = fs::remove_dir_all(&root);
+    }
 }

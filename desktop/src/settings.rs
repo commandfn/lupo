@@ -13,6 +13,7 @@ use gpui_kit::{
 use crate::Lupo;
 
 /// Same choices as the web app's settings, so both send the same options to yt-dlp.
+#[derive(Debug, PartialEq)]
 pub struct Settings {
     pub theme: &'static str,
     pub filename: &'static str,
@@ -113,8 +114,7 @@ fn settings_path() -> Option<std::path::PathBuf> {
 }
 
 pub fn load() -> Saved {
-    let text = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect()
+    parse(&settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default())
 }
 
 /// The saved value if it is one of `choices`, else `default`.
@@ -156,17 +156,38 @@ impl Settings {
     }
 }
 
-impl Lupo {
-    /// Writes the settings and the toolbar choices; called after every change.
-    pub fn save(&self) {
-        let s = &self.settings;
-        let text = format!(
-            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\none_click={}\nkind={}\nquality={}\nvideo_format={}\naudio_format={}\nsave_to={}\n",
+impl Settings {
+    /// The `key=value` lines `from_saved` reads back.
+    fn text(&self) -> String {
+        let s = self;
+        format!(
+            "theme={}\nfilename={}\ncodec={}\nsubtitles={}\nsponsorblock={}\naudio_bitrate={}\nloudnorm={}\nembed_metadata={}\nembed_thumbnail={}\nembed_chapters={}\nsimultaneous={}\nkeep_awake={}\ncookies_from={}\nnotify={}\nafter_download={}\nplaylist_folder={}\nspeed_limit={}\nfragments={}\nip_version={}\nfile_date={}\nwrite_thumbnail={}\nupdate_ytdlp={}\n",
             s.theme, s.filename, s.codec, s.subtitles, s.sponsorblock, s.audio_bitrate, s.loudnorm,
             s.embed_metadata, s.embed_thumbnail, s.embed_chapters, s.simultaneous, s.keep_awake,
             s.cookies_from, s.notify, s.after_download, s.playlist_folder, s.speed_limit, s.fragments,
-            s.ip_version, s.file_date, s.write_thumbnail, s.update_ytdlp, self.one_click, self.kind.label(), self.quality,
-            self.video_format, self.audio_format, self.save_to.display(),
+            s.ip_version, s.file_date, s.write_thumbnail, s.update_ytdlp,
+        )
+    }
+}
+
+fn parse(text: &str) -> Saved {
+    text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect()
+}
+
+impl Lupo {
+    /// Writes the settings and the toolbar choices; called after every change.
+    pub fn save(&self) {
+        // A folder name with a line break would split its line and could set other keys
+        let save_to = self.save_to.to_string_lossy();
+        let save_to = if save_to.contains(['\n', '\r']) { "".into() } else { save_to };
+        let text = format!(
+            "{}one_click={}\nkind={}\nquality={}\nvideo_format={}\naudio_format={}\nsave_to={save_to}\n",
+            self.settings.text(),
+            self.one_click,
+            self.kind.label(),
+            self.quality,
+            self.video_format,
+            self.audio_format,
         );
         if let Some(path) = settings_path() {
             if let Some(dir) = path.parent() {
@@ -504,5 +525,91 @@ impl Lupo {
                     .child(right),
             )
             .child(div().text_xs().text_color(theme.muted_foreground).child(concat!("changes save automatically · lupo v", env!("CARGO_PKG_VERSION")))))
+    }
+}
+
+/// Every saved key and the values it accepts (`None` = true/false).
+#[cfg(test)]
+pub(crate) const CHOICES: &[(&str, Option<&[&str]>)] = &[
+    ("theme", Some(&THEMES)),
+    ("filename", Some(&FILENAMES)),
+    ("codec", Some(&CODECS)),
+    ("subtitles", Some(&SUBTITLES)),
+    ("sponsorblock", Some(&SPONSOR)),
+    ("audio_bitrate", Some(&BITRATES)),
+    ("loudnorm", None),
+    ("embed_metadata", None),
+    ("embed_thumbnail", None),
+    ("embed_chapters", None),
+    ("simultaneous", Some(&SIMULTANEOUS)),
+    ("keep_awake", None),
+    ("cookies_from", Some(&BROWSERS)),
+    ("notify", None),
+    ("after_download", Some(&AFTER)),
+    ("playlist_folder", None),
+    ("speed_limit", Some(&LIMITS)),
+    ("fragments", Some(&FRAGMENTS)),
+    ("ip_version", Some(&IPS)),
+    ("file_date", Some(&DATES)),
+    ("write_thumbnail", None),
+    ("update_ytdlp", None),
+];
+
+/// Any valid combination of settings.
+#[cfg(test)]
+pub(crate) fn random(rng: &mut crate::check::Rng) -> Settings {
+    let saved = CHOICES
+        .iter()
+        .map(|(key, choices)| {
+            let value = match choices {
+                Some(c) => rng.pick(c).to_string(),
+                None => rng.coin().to_string(),
+            };
+            (key.to_string(), value)
+        })
+        .collect();
+    Settings::from_saved(&saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::cases;
+
+    #[test]
+    fn saved_file_round_trips() {
+        cases(2000, |rng| {
+            let s = random(rng);
+            assert_eq!(Settings::from_saved(&parse(&s.text())), s);
+        });
+    }
+
+    /// Whatever the file holds (edited by hand, from an older version, garbage), every value
+    /// that comes out is one of the choices.
+    #[test]
+    fn values_are_always_choices() {
+        let keys: Vec<&str> = CHOICES.iter().map(|(k, _)| *k).collect();
+        cases(2000, |rng| {
+            let mut text = String::new();
+            for _ in 0..rng.below(40) {
+                let key = if rng.coin() { rng.pick(&keys).to_string() } else { rng.string(8) };
+                text += &format!("{key}={}\n", rng.string(12));
+            }
+            let saved = parse(&Settings::from_saved(&parse(&text)).text());
+            assert_eq!(saved.len(), CHOICES.len(), "every key written once");
+            for (key, choices) in CHOICES {
+                let v = &saved[*key];
+                match choices {
+                    Some(c) => assert!(c.contains(&v.as_str()), "{key}={v:?}"),
+                    None => assert!(v == "true" || v == "false", "{key}={v:?}"),
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn defaults() {
+        assert_eq!(Settings::from_saved(&Saved::new()), Settings::default());
+        assert_eq!(Settings::from_saved(&parse(&Settings::default().text())), Settings::default());
     }
 }

@@ -320,13 +320,13 @@ impl Lupo {
                         if let Some(p) = this.pending.take() {
                             let h = p.height.filter(|_| p.kind == Kind::Video);
                             match p.info {
-                                Some(Ok(Fetched::Video(v))) => this.enqueue(p.url, p.kind, h, v.thumb, None),
+                                Some(Ok(Fetched::Video(v))) => this.enqueue(p.url, p.kind, h, v.thumb, v.info_json, None),
                                 Some(Ok(Fetched::Playlist(list))) => {
                                     let name: SharedString = list.title.into();
                                     let entries: Vec<_> = list.entries.into_iter().zip(p.picked).filter(|(_, on)| *on).collect();
                                     // New rows go on top, so add the last entry first to keep the playlist's order
                                     for (entry, _) in entries.into_iter().rev() {
-                                        this.enqueue(entry.url, p.kind, h, None, Some(name.clone()));
+                                        this.enqueue(entry.url, p.kind, h, None, None, Some(name.clone()));
                                     }
                                 }
                                 _ => {}

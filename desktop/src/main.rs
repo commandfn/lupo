@@ -1,3 +1,6 @@
+// No console window next to the app on Windows
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, Theme, WindowExt as _,
@@ -11,6 +14,8 @@ use gpui_kit::component::{
 };
 use std::{borrow::Cow, path::PathBuf, process::Command, time::Duration};
 
+#[cfg(test)]
+mod check;
 mod dialog;
 mod download;
 mod settings;
@@ -95,6 +100,10 @@ fn height(quality: &str) -> Option<u32> {
 }
 
 struct Item {
+    /// Stays the same while rows are added and removed, unlike the index
+    id: u64,
+    /// `args` without the saved lookup, for a retry: the lookup's video links expire
+    url_args: Vec<String>,
     url: String,
     kind: Kind,
     /// "1080p", "best", "192 kbps"... shown in the row
@@ -130,6 +139,10 @@ pub struct Lupo {
     pending: Option<dialog::Pending>,
     /// Lupo's yt-dlp copy has been installed or updated (or that failed and PATH is used)
     ytdlp_ready: bool,
+    /// Download progress of yt-dlp, ffmpeg and Deno, shown in a toast while it is `Some`
+    setup: tools::Report,
+    setup_shown: bool,
+    next_id: u64,
     search: Entity<InputState>,
     /// Lowercased search text, kept in sync with `search`
     query: String,
@@ -139,6 +152,10 @@ pub struct Lupo {
 impl Lupo {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = settings::load();
+        // Lookups from the last run; their video links have expired
+        if let Some(dir) = download::info_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         let pick = |key, choices: &[&'static str], default| settings::pick(&saved, key, choices, default);
         let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("search"));
@@ -150,6 +167,9 @@ impl Lupo {
         })
         .detach();
         let this = Self {
+            setup: tools::Report::default(),
+            setup_shown: false,
+            next_id: 0,
             search,
             query: String::new(),
             sort: "newest",
@@ -167,15 +187,13 @@ impl Lupo {
             pending: None,
             ytdlp_ready: false,
         };
-        let update_ytdlp = this.settings.update_ytdlp;
-        let update = cx.background_executor().spawn(async move { tools::ensure(update_ytdlp) });
-        cx.spawn(async move |this, cx| {
-            let result = update.await;
-            this.update(cx, |this, cx| {
+        let (update_ytdlp, report) = (this.settings.update_ytdlp, this.setup.clone());
+        let update = cx.background_executor().spawn(async move { tools::ensure(update_ytdlp, &report) });
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = update.await;
+            this.update_in(cx, |this, window, cx| {
                 this.ytdlp_ready = true;
-                for err in result {
-                    eprintln!("tools: {err}");
-                }
+                this.setup_finished(outcome, window, cx);
                 this.pump();
                 cx.notify();
             })
@@ -212,6 +230,14 @@ impl Lupo {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.setup.lock().unwrap().is_some() {
+            if !self.setup_shown {
+                self.setup_shown = true;
+                window.push_notification(setup_toast(self.setup.clone()), cx);
+            }
+            // The toast reads `setup` when it draws
+            window.refresh();
+        }
         let mut changed = false;
         for item in self.items.iter_mut().filter(|i| i.child.is_some() && !i.reported) {
             changed = true;
@@ -254,7 +280,16 @@ impl Lupo {
         }
     }
 
-    fn enqueue(&mut self, url: String, kind: Kind, height: Option<u32>, thumb: Option<PathBuf>, playlist: Option<SharedString>) {
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue(
+        &mut self,
+        url: String,
+        kind: Kind,
+        height: Option<u32>,
+        thumb: Option<PathBuf>,
+        info_json: Option<PathBuf>,
+        playlist: Option<SharedString>,
+    ) {
         let job = Shared::default();
         job.lock().unwrap().thumb = thumb;
         let audio = kind == Kind::Audio;
@@ -263,7 +298,10 @@ impl Lupo {
             Some(name) if self.settings.playlist_folder => self.save_to.join(download::safe_folder(name)),
             _ => self.save_to.clone(),
         };
-        let req = download::Request { url: url.clone(), audio, height, format, dir };
+        let mut req = download::Request { url: url.clone(), audio, height, format, dir, info_json: None };
+        let url_args = download::args(&req, &self.settings);
+        req.info_json = info_json;
+        self.next_id += 1;
         self.items.insert(
             0,
             Item {
@@ -276,6 +314,8 @@ impl Lupo {
                 ext: format,
                 playlist,
                 args: download::args(&req, &self.settings),
+                url_args,
+                id: self.next_id,
                 url,
                 kind,
                 job,
@@ -302,7 +342,7 @@ impl Lupo {
                     if looks_like_playlist(&url) {
                         self.queue_playlist(url, window, cx);
                     } else {
-                        self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video), None, None);
+                        self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video), None, None, None);
                     }
                 }
             }
@@ -323,10 +363,10 @@ impl Lupo {
                     Ok((_, download::Fetched::Playlist(list))) => {
                         let name: SharedString = list.title.into();
                         for entry in list.entries.into_iter().rev() {
-                            this.enqueue(entry.url, this.kind, h, None, Some(name.clone()));
+                            this.enqueue(entry.url, this.kind, h, None, None, Some(name.clone()));
                         }
                     }
-                    Ok((url, download::Fetched::Video(v))) => this.enqueue(url, this.kind, h, v.thumb, None),
+                    Ok((url, download::Fetched::Video(v))) => this.enqueue(url, this.kind, h, v.thumb, v.info_json, None),
                     Err(err) => window.push_notification(toast(Lucide::CircleX, |t| t.danger, None, err), cx),
                 }
                 cx.notify();
@@ -394,6 +434,31 @@ fn looks_like_playlist(url: &str) -> bool {
 }
 
 /// Shows the file in Finder / Explorer.
+/// One toast for the whole setup, updated in place while yt-dlp, ffmpeg or Deno download.
+fn setup_toast(report: tools::Report) -> Notification {
+    Notification::new().id::<tools::Status>().autohide(false).content(move |_, _, cx| {
+        let status = report.lock().unwrap().clone().unwrap_or_default();
+        let muted = cx.theme().muted_foreground;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Icon::new(Lucide::Download).text_color(muted))
+                    .child(status.text)
+                    .child(div().flex_1())
+                    .children(status.percent.map(|p| div().text_color(muted).child(format!("{p:.0}%")))),
+            )
+            .children(status.percent.map(|p| Progress::new("setup-progress").value(p)))
+            .into_any_element()
+    })
+}
+
 /// A toast with its icon centered on the first line. The built-in type icons sit at a
 /// fixed offset that lands below a single line of text.
 fn toast(icon: Lucide, color: fn(&Theme) -> Hsla, title: Option<SharedString>, message: impl Into<SharedString>) -> Notification {
@@ -644,6 +709,7 @@ impl Lupo {
             _ => meta,
         };
         let busy = matches!(job.state, State::Queued | State::Running);
+        let id = item.id;
         let running = matches!(job.state, State::Running);
         let paused = matches!(job.state, State::Paused);
         let menu_items = [
@@ -658,12 +724,7 @@ impl Lupo {
         let action = if busy {
             Button::new(("stop", ix)).outline().icon(Lucide::Square).label("stop").w(px(140.)).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    let item = &this.items[ix];
-                    match &item.child {
-                        Some(child) => download::stop(child, &item.job),
-                        None => item.job.lock().unwrap().state = State::Stopped,
-                    }
-                    this.items[ix].child.get_or_insert_default();
+                    this.job_action(id, "stop");
                     cx.notify();
                 },
             ))
@@ -681,7 +742,7 @@ impl Lupo {
                 .label(if paused { "resume" } else { "try again" })
                 .w(px(140.))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.restart(ix);
+                    this.job_action(id, "resume");
                     cx.notify();
                 }))
         };
@@ -691,7 +752,7 @@ impl Lupo {
                 let view = view.clone();
                 PopupMenuItem::new(label).icon(icon).disabled(!on).on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| {
-                        this.job_action(ix, label);
+                        this.job_action(id, label);
                         cx.notify();
                     })
                     .ok();
@@ -736,9 +797,31 @@ impl Lupo {
             .child(action)
     }
 
-    /// Starts an item again with the same command; yt-dlp continues any partial files.
+    /// Replaces the setup toast with what happened; says nothing when nothing changed.
+    fn setup_finished(&mut self, outcome: tools::Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup.lock().unwrap().take();
+        for err in &outcome.errors {
+            eprintln!("tools: {err}");
+        }
+        let note = if let Some(err) = outcome.errors.first() {
+            toast(Lucide::CircleX, |t| t.danger, Some("couldn't get the download tools".into()), err.clone())
+        } else if let Some(v) = outcome.updated_to {
+            toast(Lucide::CircleCheck, |t| t.success, None, format!("yt-dlp updated to {v}"))
+        } else if !outcome.installed.is_empty() {
+            toast(Lucide::CircleCheck, |t| t.success, None, format!("{} ready", outcome.installed.join(", ")))
+        } else {
+            if self.setup_shown {
+                window.remove_notification::<tools::Status>(cx);
+            }
+            return;
+        };
+        window.push_notification(note.id::<tools::Status>(), cx);
+    }
+
+    /// Starts an item again; yt-dlp continues any partial files.
     fn restart(&mut self, ix: usize) {
         let item = &mut self.items[ix];
+        item.args = item.url_args.clone();
         let (thumb, title) = {
             let old = item.job.lock().unwrap();
             (old.thumb.clone(), old.title.clone())
@@ -750,8 +833,9 @@ impl Lupo {
         self.pump();
     }
 
-    /// The row's ⋮ menu.
-    fn job_action(&mut self, ix: usize, action: &str) {
+    /// The row's buttons and ⋮ menu. Takes the item's id: rows can move between drawing and the click.
+    fn job_action(&mut self, id: u64, action: &str) {
+        let Some(ix) = self.items.iter().position(|i| i.id == id) else { return };
         let item = &mut self.items[ix];
         match (action, &item.child) {
             ("resume", _) => return self.restart(ix),
@@ -763,9 +847,10 @@ impl Lupo {
                 return;
             }
             ("cancel", Some(child)) => download::cancel(child, &item.job),
+            ("stop", Some(child)) => download::stop(child, &item.job),
             ("pause", Some(child)) => download::pause(child, &item.job),
             ("stop and save", Some(child)) => download::stop_and_save(child),
-            ("cancel", None) => item.job.lock().unwrap().state = State::Stopped,
+            ("cancel" | "stop", None) => item.job.lock().unwrap().state = State::Stopped,
             _ => {}
         }
         // Keeps pump() from starting it again
@@ -838,22 +923,10 @@ impl Lupo {
                     .gap_2()
                     .children(rows)
                     .when(count == 0, |list| {
-                        let muted = cx.theme().muted_foreground;
-                        list.items_center().justify_center().gap_5().child(
-                            div()
-                                .size(px(80.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(14.))
-                                .border_2()
-                                .border_dashed()
-                                .border_color(cx.theme().border)
-                                .child(Icon::new(Lucide::ArrowDown).with_size(px(32.)).text_color(muted)),
-                        ).child(
+                        list.items_center().justify_center().child(
                             div()
                                 .text_base()
-                                .text_color(muted)
+                                .text_color(cx.theme().muted_foreground)
                                 .child(if !self.query.is_empty() {
                                     "nothing matches the search"
                                 } else if self.tab == 3 {

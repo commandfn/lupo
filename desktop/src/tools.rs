@@ -1,6 +1,6 @@
 //! yt-dlp, ffmpeg/ffprobe and Deno, downloaded into Lupo's folder on first run so the app
-//! works on a fresh macOS, Windows or Linux machine. yt-dlp updates itself on every start,
-//! because YouTube changes often break older versions (HTTP 403).
+//! works on a fresh macOS, Windows or Linux machine. yt-dlp is replaced on start when a newer
+//! release is out, because YouTube changes often break older versions (HTTP 403).
 //!
 //! Each tool is unpacked into its own folder. yt-dlp uses its unpacked ("onedir") build:
 //! the single-file build re-extracts itself on every run, and macOS re-scans that copy
@@ -8,9 +8,23 @@
 
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
 };
+
+/// What the setup is doing right now, for the toast. `None` while nothing is being downloaded.
+#[derive(Clone, Default)]
+pub struct Status {
+    pub text: String,
+    pub percent: Option<f32>,
+}
+pub type Report = Arc<Mutex<Option<Status>>>;
+
+fn report(r: &Report, text: impl Into<String>, percent: Option<f32>) {
+    *r.lock().unwrap() = Some(Status { text: text.into(), percent });
+}
 
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 const ARM: bool = cfg!(target_arch = "aarch64");
@@ -34,9 +48,23 @@ fn binary(tool: &str, file: &str) -> Option<PathBuf> {
     find(&dir()?.join(tool), file)
 }
 
+/// A command that opens no console window. The Windows build is a GUI program, and every
+/// console program it starts would otherwise flash a window.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// yt-dlp with Lupo's ffmpeg and Deno, falling back to whatever is on PATH.
 pub fn ytdlp() -> Command {
-    let mut cmd = Command::new(binary("yt-dlp", YTDLP).unwrap_or("yt-dlp".into()));
+    let mut cmd = command(binary("yt-dlp", YTDLP).unwrap_or("yt-dlp".into()));
     if let Some(ffmpeg) = binary("ffmpeg", &format!("ffmpeg{EXE}")) {
         cmd.arg("--ffmpeg-location").arg(ffmpeg.parent().unwrap());
     }
@@ -51,8 +79,41 @@ pub fn ytdlp() -> Command {
 }
 
 pub fn fetch(url: &str, to: &Path) -> bool {
+    fetch_with_progress(url, to, |_| {})
+}
+
+/// curl's progress bar ("###   45.2%") is parsed for the percentage.
+fn fetch_with_progress(url: &str, to: &Path, progress: impl Fn(f32)) -> bool {
     // ponytail: curl ships with macOS, Windows 10+ and most Linux installs; swap for an HTTP crate if that bites
-    Command::new("curl").args(["-fsSL", "--max-time", "600", "-o"]).arg(to).arg(url).status().is_ok_and(|s| s.success())
+    let Ok(mut child) = command("curl")
+        .args(["-fSL", "-#", "--max-time", "600", "-o"])
+        .arg(to)
+        .arg(url)
+        .stderr(Stdio::piped())
+        .spawn()
+    else {
+        return false;
+    };
+    let mut bar = child.stderr.take().unwrap();
+    let (mut buf, mut line) = ([0u8; 512], Vec::new());
+    while let Ok(n @ 1..) = bar.read(&mut buf) {
+        for &b in &buf[..n] {
+            if b == b'\r' || b == b'\n' {
+                if let Some(p) = percent(&line) {
+                    progress(p);
+                }
+                line.clear();
+            } else {
+                line.push(b);
+            }
+        }
+    }
+    child.wait().is_ok_and(|s| s.success())
+}
+
+fn percent(line: &[u8]) -> Option<f32> {
+    let p: f32 = std::str::from_utf8(line).ok()?.trim().rsplit(' ').next()?.strip_suffix('%')?.parse().ok()?;
+    (0.0..=100.0).contains(&p).then_some(p)
 }
 
 /// Each tool: its folder name, the programs it must contain, and the archives to unpack.
@@ -88,36 +149,82 @@ fn sources() -> [(&'static str, Vec<String>, Vec<String>); 3] {
     ]
 }
 
-/// Installs whatever is missing and, if `update`, updates yt-dlp. Blocking; returns one line per failure.
-pub fn ensure(update: bool) -> Vec<String> {
-    let Some(dir) = dir() else { return vec!["no app folder".into()] };
-    let mut errors = Vec::new();
-    for (tool, files, urls) in sources() {
-        if files.iter().all(|f| binary(tool, f).is_some()) {
-            continue;
-        }
-        if let Err(e) = install(&dir, tool, &files, &urls) {
-            errors.push(format!("{tool}: {e}"));
-        }
-    }
-    if let Some(ytdlp) = binary("yt-dlp", YTDLP).filter(|_| update) {
-        let _ = Command::new(ytdlp).arg("-U").output();
-    }
-    errors
+/// What a finished setup did, for the last toast.
+#[derive(Default, Debug, PartialEq)]
+pub struct Outcome {
+    pub installed: Vec<&'static str>,
+    pub updated_to: Option<String>,
+    pub errors: Vec<String>,
 }
 
-fn install(dir: &Path, tool: &str, files: &[String], urls: &[String]) -> Result<(), String> {
+/// Installs whatever is missing and, if `update`, replaces yt-dlp when a newer release is out.
+/// Blocking; progress goes to `r`.
+pub fn ensure(update: bool, r: &Report) -> Outcome {
+    match dir() {
+        Some(dir) => ensure_in(&dir, update, r),
+        None => Outcome { errors: vec!["no app folder".into()], ..Default::default() },
+    }
+}
+
+fn ensure_in(dir: &Path, update: bool, r: &Report) -> Outcome {
+    let mut out = Outcome::default();
+    for (tool, files, urls) in sources() {
+        let installed = files.iter().all(|f| find(&dir.join(tool), f).is_some());
+        // The unpacked yt-dlp build can't run `yt-dlp -U` ("not supported for unpackaged executables")
+        let newer = if installed && update && tool == "yt-dlp" { newer_ytdlp(dir) } else { None };
+        if installed && newer.is_none() {
+            continue;
+        }
+        let name = newer.as_ref().map_or(tool.to_string(), |v| format!("yt-dlp {v}"));
+        match install(dir, tool, &name, &files, &urls, r) {
+            Ok(()) if newer.is_some() => out.updated_to = newer,
+            Ok(()) => out.installed.push(tool),
+            Err(e) => out.errors.push(format!("{tool}: {e}")),
+        }
+    }
+    out
+}
+
+/// The latest release's version, when it isn't the installed one.
+fn newer_ytdlp(dir: &Path) -> Option<String> {
+    let current = command(find(&dir.join("yt-dlp"), YTDLP)?).arg("--version").output().ok()?;
+    let current = String::from_utf8_lossy(&current.stdout).trim().to_string();
+    let latest = latest_ytdlp()?;
+    (latest != current).then_some(latest)
+}
+
+/// GitHub answers /releases/latest with a redirect to /releases/tag/<version>.
+fn latest_ytdlp() -> Option<String> {
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let out = command("curl")
+        .args(["-fsS", "--max-time", "15", "-o", null, "-w", "%{redirect_url}"])
+        .arg("https://github.com/yt-dlp/yt-dlp/releases/latest")
+        .output()
+        .ok()?;
+    version_from_redirect(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn version_from_redirect(url: &str) -> Option<String> {
+    let v = url.trim().rsplit_once("/tag/")?.1;
+    (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| v.to_string())
+}
+
+/// `name` is what the toast calls it ("ffmpeg", "yt-dlp 2026.11.30").
+fn install(dir: &Path, tool: &str, name: &str, files: &[String], urls: &[String], r: &Report) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
     let work = dir.join(format!("{tool}.part"));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(err)?;
+    let parts = urls.len();
     for (i, url) in urls.iter().enumerate() {
         let archive = work.join(format!("download-{i}"));
-        if !fetch(url, &archive) {
+        let what = if parts > 1 { format!("downloading {name} ({} of {parts})", i + 1) } else { format!("downloading {name}") };
+        report(r, &what, Some(0.));
+        if !fetch_with_progress(url, &archive, |p| report(r, &what, Some(p))) {
             return Err(format!("couldn't download {url}"));
         }
-        // bsdtar (macOS, Windows 10+) unpacks zip too; Linux only gets tar.xz archives
-        if !Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&work).status().is_ok_and(|s| s.success()) {
+        report(r, format!("unpacking {name}"), None);
+        if !unpack(&archive, &work) {
             return Err(format!("couldn't unpack {url}"));
         }
         fs::remove_file(archive).map_err(err)?;
@@ -136,6 +243,20 @@ fn install(dir: &Path, tool: &str, files: &[String], urls: &[String]) -> Result<
     fs::rename(work, target).map_err(err)
 }
 
+/// zip and tar.xz. bsdtar (macOS, Windows 10+) reads both; GNU tar on Linux can't read zip,
+/// so Linux falls back to unzip, then Python, whichever the system has.
+fn unpack(archive: &Path, to: &Path) -> bool {
+    let ok = |cmd: &mut Command| cmd.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    // Windows' own tar, not a GNU tar from Git or MSYS that may come first on PATH
+    let tar = match std::env::var_os("SystemRoot") {
+        Some(root) if cfg!(windows) => Path::new(&root).join("System32").join("tar.exe"),
+        _ => PathBuf::from("tar"),
+    };
+    ok(command(tar).arg("-xf").arg(archive).arg("-C").arg(to))
+        || ok(command("unzip").arg("-oq").arg(archive).arg("-d").arg(to))
+        || ok(command("python3").args(["-m", "zipfile", "-e"]).arg(archive).arg(to))
+}
+
 /// Archives keep the programs in different subfolders.
 fn find(dir: &Path, file: &str) -> Option<PathBuf> {
     let entries: Vec<_> = fs::read_dir(dir).ok()?.flatten().collect();
@@ -143,4 +264,92 @@ fn find(dir: &Path, file: &str) -> Option<PathBuf> {
     entries.iter().find(|e| e.file_name() == file && e.path().is_file()).map(|e| e.path()).or_else(|| {
         entries.iter().filter(|e| e.path().is_dir() && e.file_name() != "_internal").find_map(|e| find(&e.path(), file))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parsing() {
+        assert_eq!(version_from_redirect("https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23\n"), Some("2026.11.23".into()));
+        assert_eq!(version_from_redirect("https://github.com/yt-dlp/yt-dlp/releases/tag/../../x"), None);
+        assert_eq!(version_from_redirect(""), None);
+        assert_eq!(percent(b"######################                       45.2%"), Some(45.2));
+        assert_eq!(percent(b"  100.0%"), Some(100.));
+        assert_eq!(percent(b"curl: (22) 404"), None);
+        assert_eq!(percent(b"250%"), None);
+    }
+
+    /// Whatever curl or GitHub send back, the toast only ever gets 0-100% and a dotted number.
+    #[test]
+    fn parsers_stay_in_range() {
+        crate::check::cases(5000, |rng| {
+            let line = rng.string(30);
+            if let Some(p) = percent(line.as_bytes()) {
+                assert!((0.0..=100.0).contains(&p), "{line:?}");
+            }
+            let url = format!("https://github.com/x/releases/tag/{}", rng.string(12));
+            if let Some(v) = version_from_redirect(&url) {
+                assert!(!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'), "{v:?}");
+            }
+            let p = rng.below(1001) as f32 / 10.;
+            assert_eq!(percent(format!("####   {p:.1}%").as_bytes()), Some((p * 10.).round() / 10.));
+        });
+    }
+
+    /// A clean install of all three tools, as a new user gets it. CI runs this on each OS.
+    #[test]
+    #[ignore = "downloads about 200 MB"]
+    fn installs_everything() {
+        let dir = std::env::temp_dir().join("lupo-install-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let r = Report::default();
+        let out = ensure_in(&dir, false, &r);
+        assert_eq!(out, Outcome { installed: vec!["yt-dlp", "ffmpeg", "deno"], ..Default::default() });
+        for (tool, files, _) in sources() {
+            for file in files {
+                let path = find(&dir.join(tool), &file).unwrap();
+                let flag = if tool == "ffmpeg" { "-version" } else { "--version" };
+                let out = command(&path).arg(flag).output().unwrap();
+                assert!(out.status.success(), "{} {flag}", path.display());
+                println!("{}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default());
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Installs an old yt-dlp in a scratch folder, then checks `ensure_in` replaces it with the latest.
+    #[test]
+    #[ignore = "downloads yt-dlp twice"]
+    fn updates_old_ytdlp() {
+        let dir = std::env::temp_dir().join("lupo-update-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // ffmpeg and Deno from the real install, so only yt-dlp is downloaded
+        let real = super::dir().unwrap();
+        #[cfg(unix)]
+        for tool in ["ffmpeg", "deno"] {
+            std::os::unix::fs::symlink(real.join(tool), dir.join(tool)).unwrap();
+        }
+        let [(tool, files, urls), ..] = sources();
+        let old = urls[0].replace("latest/download", "download/2026.10.21");
+        let r = Report::default();
+        install(&dir, tool, tool, &files, &[old], &r).unwrap();
+        let version = |d: &Path| {
+            let out = Command::new(find(&d.join("yt-dlp"), YTDLP).unwrap()).arg("--version").output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(version(&dir), "2026.10.21");
+
+        let latest = latest_ytdlp().unwrap();
+        let out = ensure_in(&dir, true, &r);
+        assert_eq!(out, Outcome { updated_to: Some(latest.clone()), ..Default::default() });
+        assert_eq!(version(&dir), latest);
+        assert_eq!(r.lock().unwrap().as_ref().unwrap().text, format!("unpacking yt-dlp {latest}"));
+        // Already current: no download
+        assert_eq!(ensure_in(&dir, true, &r), Outcome::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
