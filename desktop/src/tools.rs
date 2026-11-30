@@ -255,11 +255,21 @@ fn version_from_redirect(url: &str) -> Option<String> {
     (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| v.to_string())
 }
 
+/// Downloads and unpacks into `<tool>.part`, then renames it to `<tool>`. A failed attempt
+/// deletes its `.part` folder, so nothing is left behind either way.
 fn install(dir: &Path, tool: &str, files: &[String], urls: &[String], step: &mut Step) -> Result<(), String> {
-    let err = |e: std::io::Error| e.to_string();
     let work = dir.join(format!("{tool}.part"));
-    let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work).map_err(err)?;
+    let result = install_into(dir, &work, tool, files, urls, step);
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&work);
+    }
+    result
+}
+
+fn install_into(dir: &Path, work: &Path, tool: &str, files: &[String], urls: &[String], step: &mut Step) -> Result<(), String> {
+    let err = |e: std::io::Error| e.to_string();
+    let _ = fs::remove_dir_all(work);
+    fs::create_dir_all(work).map_err(err)?;
     for (i, url) in urls.iter().enumerate() {
         let archive = work.join(format!("download-{i}"));
         step.show("downloading dependencies{}", 0.);
@@ -267,14 +277,14 @@ fn install(dir: &Path, tool: &str, files: &[String], urls: &[String], step: &mut
             return Err(tf("couldn't download {}", &[url]));
         }
         step.show("installing dependencies{}", 100.);
-        if !unpack(&archive, &work) {
+        if !unpack(&archive, work) {
             return Err(tf("couldn't unpack {}", &[url]));
         }
         fs::remove_file(archive).map_err(err)?;
         step.done += 1;
     }
     for file in files {
-        let found = find(&work, file).ok_or_else(|| tf("{} not in the download", &[file]))?;
+        let found = find(work, file).ok_or_else(|| tf("{} not in the download", &[file]))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -288,7 +298,7 @@ fn install(dir: &Path, tool: &str, files: &[String], urls: &[String], step: &mut
 }
 
 /// zip and tar.xz. bsdtar (macOS, Windows 10+) reads both; GNU tar on Linux can't read zip,
-/// so Linux falls back to unzip, then Python, whichever the system has.
+/// so zips it refuses are unpacked here, and no unzip or Python is needed.
 pub fn unpack(archive: &Path, to: &Path) -> bool {
     let ok = |cmd: &mut Command| cmd.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     // Windows' own tar, not a GNU tar from Git or MSYS that may come first on PATH
@@ -296,9 +306,67 @@ pub fn unpack(archive: &Path, to: &Path) -> bool {
         Some(root) if cfg!(windows) => Path::new(&root).join("System32").join("tar.exe"),
         _ => PathBuf::from("tar"),
     };
-    ok(command(tar).arg("-xf").arg(archive).arg("-C").arg(to))
-        || ok(command("unzip").arg("-oq").arg(archive).arg("-d").arg(to))
-        || ok(command("python3").args(["-m", "zipfile", "-e"]).arg(archive).arg(to))
+    ok(command(tar).arg("-xf").arg(archive).arg("-C").arg(to)) || unzip(archive, to).is_some()
+}
+
+/// A plain zip reader: stored and deflated files, unix permissions kept (yt-dlp must stay
+/// runnable). Paths that would land outside `to` are refused. No zip64: our zips are < 4 GB.
+fn unzip(archive: &Path, to: &Path) -> Option<()> {
+    let zip = fs::read(archive).ok()?;
+    let u16_at = |i: usize| Some(u16::from_le_bytes(zip.get(i..i + 2)?.try_into().ok()?) as usize);
+    let u32_at = |i: usize| Some(u32::from_le_bytes(zip.get(i..i + 4)?.try_into().ok()?) as usize);
+    // The end record is the last thing in the file, after a comment of up to 64 KB
+    let end = (0..zip.len().saturating_sub(21)).rev().take(65_557).find(|&i| u32_at(i) == Some(0x0605_4b50))?;
+    let mut at = u32_at(end + 16)?;
+    for _ in 0..u16_at(end + 10)? {
+        if u32_at(at)? != 0x0201_4b50 {
+            return None;
+        }
+        let (method, crc, packed, size) = (u16_at(at + 10)?, u32_at(at + 16)?, u32_at(at + 20)?, u32_at(at + 24)?);
+        let (name_len, extra_len, comment_len) = (u16_at(at + 28)?, u16_at(at + 30)?, u16_at(at + 32)?);
+        let (mode, local) = (u32_at(at + 38)? >> 16, u32_at(at + 42)?);
+        let name = std::str::from_utf8(zip.get(at + 46..at + 46 + name_len)?).ok()?;
+        at += 46 + name_len + extra_len + comment_len;
+
+        let rel = Path::new(name.trim_end_matches('/'));
+        if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return None;
+        }
+        let path = to.join(rel);
+        if name.ends_with('/') {
+            fs::create_dir_all(&path).ok()?;
+            continue;
+        }
+        if u32_at(local)? != 0x0403_4b50 {
+            return None;
+        }
+        let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
+        let data = zip.get(start..start + packed)?;
+        let bytes = match method {
+            0 => data.to_vec(),
+            8 => {
+                let mut out = Vec::with_capacity(size);
+                flate2::read::DeflateDecoder::new(data).read_to_end(&mut out).ok()?;
+                out
+            }
+            _ => return None,
+        };
+        let mut sum = flate2::Crc::new();
+        sum.update(&bytes);
+        if bytes.len() != size || sum.sum() as usize != crc {
+            return None;
+        }
+        fs::create_dir_all(path.parent()?).ok()?;
+        fs::write(&path, bytes).ok()?;
+        #[cfg(unix)]
+        if mode & 0o777 != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode as u32 & 0o777)).ok()?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+    }
+    Some(())
 }
 
 /// Archives keep the programs in different subfolders.
@@ -343,6 +411,160 @@ mod tests {
         assert_eq!(percent(b"250%"), None);
     }
 
+    /// A zip as GitHub's release zips are laid out: (name, bytes, unix mode, deflated?)
+    fn zip_of(files: &[(&str, &[u8], u32, bool)]) -> Vec<u8> {
+        use std::io::Write;
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for &(name, data, mode, deflate) in files {
+            let packed = if deflate {
+                let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            } else {
+                data.to_vec()
+            };
+            let mut crc = flate2::Crc::new();
+            crc.update(data);
+            let fields = |sig: u32| {
+                let mut h = sig.to_le_bytes().to_vec();
+                for v in [20u16, 0, if deflate { 8 } else { 0 }, 0, 0] {
+                    h.extend(v.to_le_bytes());
+                }
+                for v in [crc.sum(), packed.len() as u32, data.len() as u32] {
+                    h.extend(v.to_le_bytes());
+                }
+                h
+            };
+            let offset = out.len() as u32;
+            out.extend(fields(0x0403_4b50));
+            out.extend([(name.len() as u16).to_le_bytes(), [0, 0]].concat());
+            out.extend(name.as_bytes());
+            out.extend(&packed);
+            let mut c = fields(0x0201_4b50);
+            c.splice(4..4, 20u16.to_le_bytes()); // "made by" comes before the shared fields here
+            for v in [name.len() as u16, 0, 0, 0, 0] {
+                c.extend(v.to_le_bytes());
+            }
+            c.extend((mode << 16).to_le_bytes());
+            c.extend(offset.to_le_bytes());
+            c.extend(name.as_bytes());
+            central.extend(c);
+        }
+        let (cd_at, cd_len, n) = (out.len() as u32, central.len() as u32, files.len() as u16);
+        out.extend(central);
+        out.extend(0x0605_4b50u32.to_le_bytes());
+        for v in [0u16, 0, n, n] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend([cd_len.to_le_bytes(), cd_at.to_le_bytes()].concat());
+        out.extend(b"\0\0");
+        out
+    }
+
+    /// Bug: on Linux without unzip or Python, the dependencies couldn't be unpacked at all.
+    #[test]
+    fn unzips_without_other_programs() {
+        let dir = std::env::temp_dir().join("lupo-unzip-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let big = b"yt-dlp ".repeat(5000);
+        let archive = dir.join("a.zip");
+        fs::write(&archive, zip_of(&[("yt-dlp_linux/", b"", 0o755, false), ("yt-dlp_linux/yt-dlp", &big, 0o755, true), ("yt-dlp_linux/_internal/x.txt", b"hi", 0o644, false)])).unwrap();
+        let out = dir.join("out");
+        assert!(unzip(&archive, &out).is_some());
+        assert_eq!(fs::read(out.join("yt-dlp_linux/yt-dlp")).unwrap(), big);
+        assert_eq!(fs::read(out.join("yt-dlp_linux/_internal/x.txt")).unwrap(), b"hi");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(out.join("yt-dlp_linux/yt-dlp")).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+
+        // Nothing may land outside the folder, and a damaged file is refused
+        for name in ["../evil", "/evil", "a/../../evil"] {
+            fs::write(&archive, zip_of(&[(name, b"x", 0o644, false)])).unwrap();
+            assert!(unzip(&archive, &dir.join("out2")).is_none(), "{name}");
+        }
+        assert!(!dir.join("evil").exists());
+        let mut broken = zip_of(&[("f", b"hello", 0o644, false)]);
+        broken[30 + 1] ^= 1; // a byte of the file's contents
+        fs::write(&archive, broken).unwrap();
+        assert!(unzip(&archive, &dir.join("out3")).is_none());
+        // Random bytes never panic
+        let mut rng = crate::check::Rng::new(5);
+        for _ in 0..300 {
+            let mut z = zip_of(&[("d/", b"", 0o755, false), ("d/f", b"data data data", 0o644, true)]);
+            for _ in 0..rng.below(4) + 1 {
+                let i = rng.below(z.len());
+                z[i] = rng.below(256) as u8;
+            }
+            fs::write(&archive, z).unwrap();
+            let _ = unzip(&archive, &dir.join("out4"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The real release zips, unpacked here and by tar, must give the same files byte for byte.
+    #[test]
+    #[ignore = "downloads about 80 MB"]
+    fn unzips_real_release_zips() {
+        let dir = std::env::temp_dir().join("lupo-unzip-real");
+        let _ = fs::remove_dir_all(&dir);
+        for url in [
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux.zip",
+            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
+        ] {
+            let (archive, ours, theirs) = (dir.join("a.zip"), dir.join("ours"), dir.join("theirs"));
+            let _ = (fs::remove_dir_all(&ours), fs::remove_dir_all(&theirs));
+            fs::create_dir_all(&theirs).unwrap();
+            assert!(fetch(url, &archive), "{url}");
+            assert!(unzip(&archive, &ours).is_some(), "{url}");
+            assert!(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&theirs).status().unwrap().success());
+            let files = |root: &Path| {
+                let mut all = Vec::new();
+                let mut stack = vec![root.to_path_buf()];
+                while let Some(d) = stack.pop() {
+                    for e in fs::read_dir(d).unwrap().flatten() {
+                        if e.file_type().unwrap().is_dir() {
+                            stack.push(e.path());
+                        } else {
+                            all.push(e.path().strip_prefix(root).unwrap().to_path_buf());
+                        }
+                    }
+                }
+                all.sort();
+                all
+            };
+            let list = files(&theirs);
+            assert!(!list.is_empty());
+            assert_eq!(files(&ours), list, "{url}");
+            for f in &list {
+                assert_eq!(fs::read(ours.join(f)).unwrap(), fs::read(theirs.join(f)).unwrap(), "{}", f.display());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+                    assert_eq!(mode(ours.join(f)), mode(theirs.join(f)), "{}", f.display());
+                }
+            }
+            println!("{url}: {} files identical", list.len());
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A download that fails leaves no .part folder or half-downloaded archive behind.
+    #[test]
+    fn failed_install_leaves_nothing() {
+        let dir = std::env::temp_dir().join("lupo-failed-install");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let r = Report::default();
+        let mut step = Step { r: &r, title: "", label: String::new(), done: 0, total: 1 };
+        assert!(install(&dir, "x", &["x".into()], &["http://127.0.0.1:9/nothing.zip".into()], &mut step).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Whatever curl or GitHub send back, the toast only ever gets 0-100% and a dotted number.
     #[test]
     fn parsers_stay_in_range() {
@@ -370,6 +592,10 @@ mod tests {
         let r = Report::default();
         let out = ensure_in(&dir, false, &r);
         assert_eq!(out, Outcome { installed: vec!["yt-dlp", "deno", "ffmpeg"], ..Default::default() });
+        // Only the three tool folders: no archives, no .part folders
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["deno", "ffmpeg", "yt-dlp"]);
         for (tool, files, _) in sources() {
             for file in files {
                 let path = find(&dir.join(tool), &file).unwrap();
