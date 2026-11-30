@@ -1,5 +1,6 @@
 """Run with: python3 test_app.py"""
 import os
+import random
 import time
 
 import app
@@ -72,8 +73,62 @@ def test_security():
     assert r.headers["X-Content-Type-Options"] == "nosniff"
 
 
+def random_value(rng):
+    """Any JSON value a request body could hold, biased toward real option values."""
+    pick = rng.randrange(8)
+    if pick == 0:
+        return rng.choice(["h264", "av1", "mp4", "webm", "mp3", "wav", "best", "320", "vi", "mark", "remove", "uploader"])
+    if pick == 1:
+        return "".join(rng.choice("-/\\.:x \n\0é") for _ in range(rng.randrange(12)))
+    return [None, True, False, rng.randrange(-5, 500), rng.random(), [], {}, ["h264"]][pick - 2]
+
+
+def test_option_properties():
+    """Bug: a list or object in the options made clean_options raise (HTTP 500)."""
+    rng = random.Random(1)
+    keys = list(app.DEFAULT_OPTIONS) + ["embed_subs", "x", ""]
+    for _ in range(3000):
+        raw = {rng.choice(keys): random_value(rng) for _ in range(rng.randrange(8))}
+        opts = app.clean_options(raw if rng.random() > 0.05 else random_value(rng))
+        assert opts.keys() == app.DEFAULT_OPTIONS.keys()
+        for key, default in app.DEFAULT_OPTIONS.items():
+            assert type(opts[key]) is type(default), (key, opts[key])
+        url = rng.choice(["--exec=evil", "https://x.test/v", "-o/etc/passwd", "--"])
+        audio = rng.random() < 0.5
+        cmd = app.build_command(url, "out", audio, rng.choice([None, 360, 2160]), opts)
+        assert cmd[-2:] == ["--", url] and cmd.index("--") == len(cmd) - 2
+        final = opts["audio_format"] if audio else app.CONTAINERS.get(opts["container"], "mp4").split("/")[0]
+        if final in app.NO_THUMBNAIL:
+            assert "--embed-thumbnail" not in cmd
+        if final in app.NO_CHAPTERS:
+            assert "--embed-chapters" not in cmd
+
+
+def test_name_properties():
+    rng = random.Random(2)
+    for _ in range(3000):
+        job = {"title": random_value(rng) if rng.random() < 0.1 else "".join(rng.choice('a/\\:*?"<>| \n\té日') for _ in range(rng.randrange(200))),
+               "uploader": "".join(rng.choice("ab /:") for _ in range(rng.randrange(10)))}
+        if not isinstance(job["title"], str):
+            continue
+        name = app.download_name(job, ".mp4", rng.choice(["title", "uploader"]))
+        if name is not None:
+            stem = name[:-4]
+            assert stem and stem == stem.strip() and len(stem) <= 150
+            assert not any(c in r'\/:*?"<>|' or not c.isprintable() for c in stem), name
+
+
+def test_private_addresses():
+    for url in ["http://[::ffff:127.0.0.1]/", "http://0x7f.1/", "http://2130706433/", "http://[::1]/",
+                "http://0.0.0.0/", "http://100.64.0.1/", "http://[fe80::1]/", "http://192.168.1.1/", "http://172.16.0.1/"]:
+        assert not app.is_public_url(url), url
+
+
 if __name__ == "__main__":
     test_cleanup()
     test_options()
     test_security()
+    test_option_properties()
+    test_name_properties()
+    test_private_addresses()
     print("ok")

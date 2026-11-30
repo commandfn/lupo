@@ -175,7 +175,8 @@ def clean_options(raw):
         "subtitles": SUBTITLE_LANGS,
     }
     for key, values in allowed.items():
-        if raw.get(key) in values:
+        # Strings only: a list or object from the request isn't hashable and would raise
+        if isinstance(raw.get(key), str) and raw[key] in values:
             opts[key] = raw[key]
     for key in ("embed_metadata", "embed_thumbnail", "embed_chapters", "loudnorm"):
         if isinstance(raw.get(key), bool):
