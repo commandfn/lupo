@@ -218,7 +218,7 @@ fill 100
 dog
 
 if [ "$opened" = 1 ]; then
-  printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its tools.%s\n\n' "$bold" "$reset" "$dim" "$reset"
+  printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
 else
   printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
 fi

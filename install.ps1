@@ -116,7 +116,7 @@
             Write-Host "  Lupo is ready. Find it in the Start menu."
         } else {
             Write-Host '  Lupo is open. ' -NoNewline
-            Write-Host 'The first start takes a minute while it gets its tools.' -ForegroundColor DarkGray
+            Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
         }
         Write-Host ''
     } catch {
