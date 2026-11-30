@@ -19,7 +19,7 @@ use gpui_kit::{
     App, AppContext as _, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowOptions, div, prelude::FluentBuilder as _, px, size,
+    ObjectFit, StyledImage as _, WindowOptions, div, img, prelude::FluentBuilder as _, px, size,
 };
 
 fn main() {
@@ -225,7 +225,9 @@ impl Lupo {
         }
     }
 
-    fn enqueue(&mut self, url: String, kind: Kind, height: Option<u32>) {
+    fn enqueue(&mut self, url: String, kind: Kind, height: Option<u32>, thumb: Option<PathBuf>) {
+        let job = Shared::default();
+        job.lock().unwrap().thumb = thumb;
         let audio = kind == Kind::Audio;
         let format = if audio { self.audio_format } else { self.video_format };
         let req = download::Request { url: url.clone(), audio, height, format, dir: self.save_to.clone() };
@@ -242,7 +244,7 @@ impl Lupo {
                 args: download::args(&req, &self.settings),
                 url,
                 kind,
-                job: Shared::default(),
+                job,
                 child: None,
                 reported: false,
             },
@@ -263,7 +265,7 @@ impl Lupo {
             [url] if !self.one_click => self.open_dialog(url.clone(), cx),
             _ => {
                 for url in urls {
-                    self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video));
+                    self.enqueue(url, self.kind, height(self.quality).filter(|_| self.kind == Kind::Video), None);
                 }
             }
         }
@@ -295,6 +297,31 @@ impl Lupo {
     fn folder_name(&self) -> SharedString {
         self.save_to.file_name().map_or("…".into(), |n| n.to_string_lossy().into_owned().into())
     }
+}
+
+/// 16:9 thumbnail, or a play / music icon until one has loaded.
+pub(crate) fn thumb_box(thumb: Option<PathBuf>, kind: Kind, width: f32, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .w(px(width))
+        .h(px(width * 9. / 16.))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .rounded(theme.radius)
+        .bg(theme.secondary)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme.muted_foreground)
+        .map(|b| match thumb {
+            Some(path) => b.child(img(path).size_full().object_fit(ObjectFit::Cover)),
+            None => b.child(Icon::new(match kind {
+                Kind::Video => Lucide::Play,
+                Kind::Audio => Lucide::Music,
+            })),
+        })
 }
 
 /// Shows the file in Finder / Explorer.
@@ -523,6 +550,7 @@ impl Lupo {
             _ => None,
         };
         let busy = matches!(job.state, State::Queued | State::Running);
+        let thumb = job.thumb.clone();
         drop(job);
 
         let action = if busy {
@@ -548,7 +576,9 @@ impl Lupo {
             Button::new(("retry", ix)).ghost().small().icon(Lucide::RotateCw).tooltip("try again").on_click(cx.listener(
                 move |this, _, _, cx| {
                     let item = &mut this.items[ix];
+                    let thumb = item.job.lock().unwrap().thumb.take();
                     (item.job, item.child, item.reported) = (Shared::default(), None, false);
+                    item.job.lock().unwrap().thumb = thumb;
                     this.pump();
                     cx.notify();
                 },
@@ -566,24 +596,7 @@ impl Lupo {
             .border_1()
             .border_color(theme.border)
             .hover(|s| s.bg(theme.secondary))
-            .child(
-                div()
-                    .w(px(96.))
-                    .h(px(54.))
-                    .flex_shrink_0()
-                    .rounded(theme.radius)
-                    .bg(theme.secondary)
-                    .border_1()
-                    .border_color(theme.border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(theme.muted_foreground)
-                    .child(Icon::new(match item.kind {
-                        Kind::Video => Lucide::Play,
-                        Kind::Audio => Lucide::Music,
-                    })),
-            )
+            .child(thumb_box(thumb, item.kind, 96., cx))
             .child(
                 div()
                     .flex()

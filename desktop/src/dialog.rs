@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
+    ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
 };
 use gpui_kit::{
@@ -130,19 +130,12 @@ impl Lupo {
                 cx.notify();
             })));
 
-        let thumb = div()
-            .w(px(72.))
-            .h(px(40.))
-            .flex_shrink_0()
-            .rounded(theme.radius)
-            .bg(theme.secondary)
-            .border_1()
-            .border_color(theme.border)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme.muted_foreground)
-            .child(Icon::new(if audio { Lucide::Music } else { Lucide::Play }));
+        let thumb = crate::thumb_box(
+            p.info.as_ref().and_then(|i| i.as_ref().ok()).and_then(|i| i.thumb.clone()),
+            p.kind,
+            96.,
+            cx,
+        );
 
         let options = div()
             .flex()
@@ -229,7 +222,8 @@ impl Lupo {
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(p) = this.pending.take() {
-                            this.enqueue(p.url, p.kind, p.height.filter(|_| p.kind == Kind::Video));
+                            let thumb = p.info.and_then(Result::ok).and_then(|i| i.thumb);
+                            this.enqueue(p.url, p.kind, p.height.filter(|_| p.kind == Kind::Video), thumb);
                         }
                         cx.notify();
                     })),

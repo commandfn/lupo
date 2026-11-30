@@ -39,6 +39,8 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
         "--print",
         "before_dl:@d %(duration)s",
         "--print",
+        "before_dl:@th %(id)s %(thumbnail)s",
+        "--print",
         "after_move:@f %(filepath)s",
         "--progress-template",
         "download:@p %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s",
@@ -122,6 +124,7 @@ pub struct Progress {
     pub speed: Option<f64>,
     pub eta: Option<f64>,
     pub state: State,
+    pub thumb: Option<PathBuf>,
 }
 
 pub type Shared = Arc<Mutex<Progress>>;
@@ -209,6 +212,13 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
                 p.uploader = if v == "NA" { String::new() } else { v.into() };
             } else if let Some(v) = line.strip_prefix("@d ") {
                 p.seconds = num(v);
+            } else if let Some((id, url)) = line.strip_prefix("@th ").and_then(|v| v.split_once(' ')) {
+                let (id, url, shared) = (id.to_string(), url.to_string(), shared.clone());
+                thread::spawn(move || {
+                    if let Some(path) = thumbnail(&id, &url) {
+                        shared.lock().unwrap().thumb = Some(path);
+                    }
+                });
             } else if let Some(v) = line.strip_prefix("@f ") {
                 file = Some(PathBuf::from(v));
             } else if let Some(v) = line.strip_prefix("@p ") {
@@ -262,7 +272,26 @@ pub fn friendly(stderr: &str) -> String {
     }
 }
 
+/// Saves a video's thumbnail into the temp folder (the OS clears it) and returns the file.
+pub fn thumbnail(id: &str, url: &str) -> Option<PathBuf> {
+    // Both come from the video site: keep the id file-name safe, and only fetch web URLs
+    let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
+    if id.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    let dir = std::env::temp_dir().join("lupo-thumbs");
+    let path = dir.join(id);
+    if path.exists() {
+        return Some(path);
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    let part = path.with_extension("part");
+    let ok = Command::new("curl").args(["-fsSL", "--max-time", "15", "-o"]).arg(&part).arg(url).status().is_ok_and(|s| s.success());
+    (ok && std::fs::rename(&part, &path).is_ok()).then_some(path)
+}
+
 pub struct Info {
+    pub thumb: Option<PathBuf>,
     pub title: String,
     pub uploader: String,
     pub seconds: Option<f64>,
@@ -284,7 +313,9 @@ pub fn info(url: &str, cookies_from: &str) -> Result<Info, String> {
     // Some extractors print several objects; the first is the video
     let first = out.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
     let j: serde_json::Value = serde_json::from_slice(first).map_err(|e| e.to_string())?;
-    Ok(parse_info(&j))
+    let mut info = parse_info(&j);
+    info.thumb = thumbnail(j["id"].as_str().unwrap_or_default(), j["thumbnail"].as_str().unwrap_or_default());
+    Ok(info)
 }
 
 fn parse_info(j: &serde_json::Value) -> Info {
@@ -309,6 +340,7 @@ fn parse_info(j: &serde_json::Value) -> Info {
     }
     best.sort_by_key(|f| std::cmp::Reverse(f["height"].as_u64()));
     Info {
+        thumb: None,
         title: text(&j["title"]),
         uploader: text(&j["uploader"]),
         seconds: j["duration"].as_f64(),
@@ -379,6 +411,7 @@ mod tests {
 fn real_download() {
     ensure_ytdlp().unwrap();
     let dir = std::env::temp_dir().join("lupo-test");
+    std::fs::remove_dir_all(&dir).ok(); // an existing file is skipped without progress
     std::fs::create_dir_all(&dir).unwrap();
     for (audio, format) in [(false, "mp4"), (true, "mp3")] {
         let req = Request { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(), audio, height: Some(360), format, dir: dir.clone() };
@@ -403,4 +436,6 @@ fn real_download() {
     }
     let info = info("https://www.youtube.com/watch?v=jNQXAC9IVRw", "none").unwrap();
     assert!(info.qualities.iter().any(|q| q.0 == 240), "{:?}", info.qualities);
+    assert!(info.thumb.is_some_and(|p| p.metadata().unwrap().len() > 1000));
+    assert!(thumbnail("../../etc", "file:///etc/passwd").is_none());
 }
