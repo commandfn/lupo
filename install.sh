@@ -29,6 +29,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 banner() {
+  # Start on a clean screen. Earlier output stays in the scrollback.
+  [ "$fancy" = 0 ] || printf '\033[2J\033[H'
   printf '\n'
   while IFS= read -r line; do
     printf '  %s%s%s\n' "$accent" "$line" "$reset"
