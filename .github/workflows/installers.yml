@@ -1,0 +1,71 @@
+# Installs Lupo with the one-command installers (and the Windows setup), then runs the
+# uninstallers and fails if anything is left behind. Uses the newest published release.
+name: Installers
+
+on:
+  push:
+    paths: [install.sh, install.ps1, uninstall.sh, uninstall.ps1, .github/workflows/installers.yml]
+  workflow_dispatch:
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: LUPO_NO_OPEN=1 sh install.sh
+      - name: What a used copy leaves (dependencies, settings, thumbnails)
+        run: |
+          if [ "$(uname -s)" = Darwin ]; then data="$HOME/Library/Application Support/Lupo"; else data="$HOME/.config/lupo"; fi
+          mkdir -p "$data/tools/yt-dlp" "$data/info/thumbs" "${TMPDIR:-/tmp}/lupo-thumbs"
+          echo x >"$data/settings.txt"
+          mkdir -p "$HOME/Downloads" && echo video >"$HOME/Downloads/keep.mp4"
+      - name: Uninstall
+        run: sh uninstall.sh
+      - name: Nothing left
+        run: |
+          set -- "$HOME/Library/Application Support/Lupo" /Applications/Lupo.app "$HOME/Applications/Lupo.app" \
+            "$HOME/.config/lupo" "$HOME/.local/bin/lupo" "$HOME/.local/share/applications/lupo.desktop" \
+            "$HOME/.local/share/icons/hicolor/256x256/apps/lupo.png" "${TMPDIR:-/tmp}/lupo-thumbs"
+          for p in "$@"; do [ ! -e "$p" ] || { echo "left behind: $p"; exit 1; }; done
+          test -f "$HOME/Downloads/keep.mp4" || { echo "a download was deleted"; exit 1; }
+          echo "clean"
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: powershell # Windows PowerShell 5.1, what "irm | iex" users have
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with the one command
+        run: $env:LUPO_NO_OPEN = 1; ./install.ps1
+      - name: Install with the setup too, then start Lupo so it makes its folders
+        run: |
+          $setup = Join-Path $env:TEMP 'lupo-user-setup.exe'
+          Invoke-WebRequest https://github.com/commandfn/lupo/releases/latest/download/lupo-windows-x64-user-setup.exe -OutFile $setup
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Lupo\lupo.exe'
+          Start-Process $exe
+          Start-Sleep 20
+          if (-not (Test-Path (Join-Path $env:APPDATA 'Lupo'))) { throw 'Lupo made no app folder' }
+          if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1')) { throw 'the setup made no uninstall entry' }
+          New-Item -ItemType Directory -Force "$HOME\Downloads" | Out-Null
+          Set-Content "$HOME\Downloads\keep.mp4" 'video'
+      - name: Uninstall
+        run: ./uninstall.ps1
+      - name: Nothing left
+        run: |
+          $left = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Lupo'), (Join-Path $env:APPDATA 'Lupo'),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'Lupo.lnk'), (Join-Path $env:TEMP 'lupo-thumbs'),
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1'
+          ) | Where-Object { Test-Path -LiteralPath $_ }
+          if ($left) { throw "left behind: $($left -join ', ')" }
+          if (Get-Process lupo -ErrorAction SilentlyContinue) { throw 'Lupo is still running' }
+          if (-not (Test-Path "$HOME\Downloads\keep.mp4")) { throw 'a download was deleted' }
+          'clean'

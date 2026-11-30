@@ -44,6 +44,18 @@ irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex
 
 Running it again installs the newest version.
 
+### Uninstall
+
+Removes Lupo and everything it left behind (settings, dependencies, shortcuts, and on Windows its registry entries). Your downloaded videos and music stay.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/uninstall.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/commandfn/lupo/main/uninstall.ps1 | iex
+```
+
 ## Run the website yourself
 
 With Docker:
