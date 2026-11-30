@@ -111,7 +111,7 @@ struct Item {
 
 impl Item {
     fn finished(&self) -> bool {
-        matches!(self.job.lock().unwrap().state, State::Done(_) | State::Failed(_) | State::Stopped)
+        matches!(self.job.lock().unwrap().state, State::Done(_) | State::Failed(_) | State::Stopped | State::Paused)
     }
 }
 
@@ -626,9 +626,13 @@ impl Lupo {
             }
             State::Failed(err) => (err.clone(), true),
             State::Stopped => ("stopped".into(), false),
+            State::Paused => match job.total {
+                Some(t) if t > 0. => (format!("paused · {:.0}% · {} of {}", job.done / t * 100., bytes(job.done), bytes(t)), false),
+                _ => ("paused".into(), false),
+            },
         };
         let progress = match job.state {
-            State::Running => Some(job.total.filter(|t| *t > 0.).map_or(0., |t| job.done / t * 100.)),
+            State::Running | State::Paused => Some(job.total.filter(|t| *t > 0.).map_or(0., |t| job.done / t * 100.)),
             _ => None,
         };
         let done_file = match &job.state {
@@ -640,6 +644,14 @@ impl Lupo {
             _ => meta,
         };
         let busy = matches!(job.state, State::Queued | State::Running);
+        let running = matches!(job.state, State::Running);
+        let paused = matches!(job.state, State::Paused);
+        let menu_items = [
+            ("cancel", Lucide::CircleX, busy || paused),
+            ("pause", Lucide::CirclePause, running),
+            ("resume", Lucide::Play, paused || matches!(job.state, State::Stopped)),
+            ("stop and save", Lucide::Save, running && job.live && cfg!(unix)),
+        ];
         let thumb = job.thumb.clone();
         drop(job);
 
@@ -663,17 +675,33 @@ impl Lupo {
                 .w(px(140.))
                 .on_click(move |_, _, _| reveal(&path))
         } else {
-            Button::new(("retry", ix)).outline().icon(Lucide::RotateCw).label("try again").w(px(140.)).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let item = &mut this.items[ix];
-                    let thumb = item.job.lock().unwrap().thumb.take();
-                    (item.job, item.child, item.reported) = (Shared::default(), None, false);
-                    item.job.lock().unwrap().thumb = thumb;
-                    this.pump();
+            Button::new(("retry", ix))
+                .outline()
+                .icon(if paused { Lucide::Play } else { Lucide::RotateCw })
+                .label(if paused { "resume" } else { "try again" })
+                .w(px(140.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.restart(ix);
                     cx.notify();
-                },
-            ))
+                }))
         };
+        let view = cx.entity().downgrade();
+        let more = Button::new(("more", ix)).ghost().icon(Lucide::EllipsisVertical).dropdown_menu(move |mut menu: PopupMenu, _, _| {
+            let item = |label: &'static str, icon: Lucide, on: bool| {
+                let view = view.clone();
+                PopupMenuItem::new(label).icon(icon).disabled(!on).on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.job_action(ix, label);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            };
+            for (label, icon, on) in menu_items {
+                menu = menu.item(item(label, icon, on));
+            }
+            menu.separator().item(item("remove from list", Lucide::ListX, true))
+        });
 
         div()
             .id(("row", ix))
@@ -704,7 +732,44 @@ impl Lupo {
                     )
                     .when_some(progress, |col, p| col.child(Progress::new(("progress", ix)).value(p as f32))),
             )
+            .child(more)
             .child(action)
+    }
+
+    /// Starts an item again with the same command; yt-dlp continues any partial files.
+    fn restart(&mut self, ix: usize) {
+        let item = &mut self.items[ix];
+        let (thumb, title) = {
+            let old = item.job.lock().unwrap();
+            (old.thumb.clone(), old.title.clone())
+        };
+        (item.job, item.child, item.reported) = (Shared::default(), None, false);
+        let mut job = item.job.lock().unwrap();
+        (job.thumb, job.title) = (thumb, title);
+        drop(job);
+        self.pump();
+    }
+
+    /// The row's ⋮ menu.
+    fn job_action(&mut self, ix: usize, action: &str) {
+        let item = &mut self.items[ix];
+        match (action, &item.child) {
+            ("resume", _) => return self.restart(ix),
+            ("remove from list", child) => {
+                if let Some(child) = child {
+                    download::stop(child, &item.job);
+                }
+                self.items.remove(ix);
+                return;
+            }
+            ("cancel", Some(child)) => download::cancel(child, &item.job),
+            ("pause", Some(child)) => download::pause(child, &item.job),
+            ("stop and save", Some(child)) => download::stop_and_save(child),
+            ("cancel", None) => item.job.lock().unwrap().state = State::Stopped,
+            _ => {}
+        }
+        // Keeps pump() from starting it again
+        item.child.get_or_insert_default();
     }
 }
 

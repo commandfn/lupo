@@ -2,8 +2,9 @@
 //! Every value passed to it comes from the fixed choice tables in settings.rs and main.rs.
 
 use std::{
+    fs,
     io::{BufRead, BufReader, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
@@ -46,6 +47,10 @@ pub fn args(req: &Request, s: &Settings) -> Vec<String> {
         "before_dl:@d %(duration)s",
         "--print",
         "before_dl:@th %(id)s %(thumbnail)s",
+        "--print",
+        "before_dl:@o %(filename)s",
+        "--print",
+        "before_dl:@l %(is_live)s",
         "--print",
         "after_move:@f %(filepath)s",
         "--progress-template",
@@ -135,6 +140,8 @@ pub enum State {
     Done(PathBuf),
     Failed(String),
     Stopped,
+    /// Stopped with its partial files kept, so a restart continues them
+    Paused,
 }
 
 #[derive(Default)]
@@ -148,6 +155,9 @@ pub struct Progress {
     pub eta: Option<f64>,
     pub state: State,
     pub thumb: Option<PathBuf>,
+    /// The file yt-dlp is writing; partial files share its name
+    pub planned: Option<PathBuf>,
+    pub live: bool,
 }
 
 pub type Shared = Arc<Mutex<Progress>>;
@@ -208,6 +218,10 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
                         shared.lock().unwrap().thumb = Some(path);
                     }
                 });
+            } else if let Some(v) = line.strip_prefix("@o ") {
+                p.planned = Some(PathBuf::from(v));
+            } else if let Some(v) = line.strip_prefix("@l ") {
+                p.live = v == "True";
             } else if let Some(v) = line.strip_prefix("@f ") {
                 file = Some(PathBuf::from(v));
             } else if let Some(v) = line.strip_prefix("@p ") {
@@ -222,6 +236,7 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
         let mut p = shared.lock().unwrap();
         p.state = match (&p.state, ok, file) {
             (State::Stopped, ..) => State::Stopped,
+            (State::Paused, ..) => State::Paused,
             (_, true, Some(file)) => {
                 p.total = std::fs::metadata(&file).ok().map(|m| m.len() as f64);
                 State::Done(file)
@@ -233,10 +248,70 @@ pub fn start(args: Vec<String>, shared: Shared, keep_awake: bool) -> Handle {
 }
 
 pub fn stop(handle: &Handle, shared: &Shared) {
-    shared.lock().unwrap().state = State::Stopped;
-    // ponytail: kills yt-dlp only; a running ffmpeg merge and the .part file stay behind
+    halt(handle, shared, State::Stopped);
+}
+
+/// Stops but keeps the partial files; starting the same command again continues them.
+pub fn pause(handle: &Handle, shared: &Shared) {
+    halt(handle, shared, State::Paused);
+}
+
+fn halt(handle: &Handle, shared: &Shared, state: State) {
+    shared.lock().unwrap().state = state;
+    // ponytail: kills yt-dlp only; a running ffmpeg merge stays behind
     if let Some(child) = handle.lock().unwrap().as_mut() {
         let _ = child.kill();
+    }
+}
+
+/// Stops and deletes the partial files.
+pub fn cancel(handle: &Handle, shared: &Shared) {
+    stop(handle, shared);
+    let planned = shared.lock().unwrap().planned.clone();
+    let handle = handle.clone();
+    thread::spawn(move || {
+        // Wait for yt-dlp to exit so it can't write the files again
+        if let Some(child) = handle.lock().unwrap().as_mut() {
+            let _ = child.wait();
+        }
+        if let Some(planned) = planned {
+            remove_partials(&planned);
+        }
+    });
+}
+
+/// Live streams: yt-dlp stops recording and keeps what it has, like Ctrl+C in a terminal.
+pub fn stop_and_save(handle: &Handle) {
+    if let Some(child) = handle.lock().unwrap().as_mut() {
+        #[cfg(unix)]
+        let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
+        // ponytail: a child without a console can't get Ctrl+C on Windows; the menu disables this there
+        #[cfg(windows)]
+        let _ = child.kill();
+    }
+}
+
+/// yt-dlp's leftovers next to `planned` ("x.mp4"): "x.mp4.part", "x.mp4.ytdl", "x.f137.mp4.part-Frag3",
+/// and unmerged "x.f137.mp4". A finished "x.mp4" or another video's "x.y.mp4.part" is left alone.
+fn remove_partials(planned: &Path) {
+    let (Some(dir), Some(stem), Some(ext)) = (
+        planned.parent(),
+        planned.file_stem().and_then(|s| s.to_str()),
+        planned.extension().and_then(|s| s.to_str()),
+    ) else {
+        return;
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else { continue };
+        let format_file = rest
+            .strip_prefix('f')
+            .and_then(|r| r.split_once('.'))
+            .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+        let partial = rest.strip_prefix(ext).is_some_and(|r| r.starts_with(".part") || r == ".ytdl");
+        if partial || format_file {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -418,6 +493,22 @@ mod tests {
         let fast = args(&req(false, "mp4"), &Settings { speed_limit: "5 MB/s", fragments: "4", ip_version: "ipv4", file_date: "upload date", ..Default::default() });
         assert!(fast.contains(&"5M".into()) && fast.contains(&"4".into()) && fast.contains(&"--force-ipv4".into()));
         assert!(!fast.contains(&"--no-mtime".into()) && args(&req(false, "mp4"), &Settings::default()).contains(&"--no-mtime".into()));
+    }
+
+    #[test]
+    fn partials() {
+        let dir = std::env::temp_dir().join("lupo-partials-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let names = ["x.mp4.part", "x.mp4.ytdl", "x.f137.mp4.part-Frag3", "x.f140.m4a", "x.mp4", "x.y.mp4.part", "x.final.mp4", "xx.mp4.part"];
+        for n in names {
+            fs::write(dir.join(n), "").unwrap();
+        }
+        remove_partials(&dir.join("x.mp4"));
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["x.final.mp4", "x.mp4", "x.y.mp4.part", "xx.mp4.part"]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
