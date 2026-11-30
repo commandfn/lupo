@@ -928,7 +928,8 @@ impl Lupo {
             .collect();
         let progress = status.map(|s| {
             let percent = div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{:.0}%", s.percent));
-            card(true, None, t(s.title).to_string(), s.text, Some(percent.into_any_element()), Some(s.percent), cx)
+            let icon = Icon::new(Lucide::Settings).text_color(cx.theme().muted_foreground);
+            card(true, Some(icon), t(s.title).to_string(), s.text, Some(percent.into_any_element()), Some(s.percent), cx)
         });
         Some(
             div()

@@ -220,9 +220,9 @@ pub fn style_theme(cx: &mut App) {
     theme.font_family = "IBM Plex Mono".into();
     theme.mono_font_family = "IBM Plex Mono".into();
     theme.font_size = px(13.);
-    // Sharp corners, like a code tool; below 4px gpui draws the switches square too
-    theme.radius = px(2.);
-    theme.radius_lg = px(3.);
+    // At 4px and up gpui draws the switches as pills
+    theme.radius = px(4.);
+    theme.radius_lg = px(6.);
     theme.shadow = false;
 }
 
