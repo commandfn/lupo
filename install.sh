@@ -46,7 +46,7 @@ banner() {
 ╰─╴╰─╯╵  ╰─╯   ╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
 ART
   printf '\n  %sbootstrapper by Nam Nguyen%s\n\n' "$dim" "$reset"
-  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[H\n'; }
+  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[3J\033[H\n'; }
 }
 
 # Shown once everything is installed, as Lupo starts

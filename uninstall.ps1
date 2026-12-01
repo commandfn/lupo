@@ -40,7 +40,7 @@
     $ui = @{
         removed = @(); note = ''; bytes = [long]0; messy = $false; found = $false
         pct = 0; frame = 0; walkAcc = 0; drawn = $false; ground = '--_-__-____----_-___-____'
-        heading = ''; stepTag = ''
+        heading = ''; stepTag = ''; topRow = 0; bottomRow = 0
     }
 
     function Advance([int]$n) {
@@ -65,9 +65,9 @@
             default { $t0 = '                             _  '; $t1 = '        ____                \|  '; $legs = '            ||             | |  ' }
         }
         if ($ui.drawn) {
-            try { [Console]::SetCursorPosition(0, [Math]::Max(0, [Console]::CursorTop - 9)) } catch {}
+            try { [Console]::SetCursorPosition(0, $ui.topRow) } catch {}
         } else {
-            Write-Host ''
+            try { $ui.topRow = [Console]::CursorTop } catch {}
         }
         $ui.drawn = $true
         Write-Host (& $pad "  $t0") -ForegroundColor White
@@ -88,21 +88,16 @@
         Write-Host ([string][char]0x2591 * (32 - $filled)) -NoNewline -ForegroundColor DarkGray
         $pctText = ('  {0,3}%' -f $ui.pct) + (' ' * [Math]::Max(0, $width - 40))
         Write-Host $pctText -NoNewline
+        if ($ui.bottomRow -gt $ui.topRow + 9) {
+            try { [Console]::SetCursorPosition(0, $ui.bottomRow) } catch {}
+        }
     }
 
     function ClearWalk {
         if (-not $fancy -or -not $ui.drawn) { return }
-        $width = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
-        try {
-            $top = [Math]::Max(0, [Console]::CursorTop - 10)
-            [Console]::SetCursorPosition(0, $top)
-            $blank = ' ' * $width
-            for ($i = 0; $i -lt 11; $i++) { Write-Host $blank }
-            [Console]::SetCursorPosition(0, $top)
-        } catch {
-            Write-Host ''
-        }
+        Write-Host ''
         $ui.drawn = $false
+        $ui.bottomRow = 0
     }
 
     function Fill([int]$to, [string]$heading, [string]$tag) {
@@ -187,7 +182,7 @@
         if ($ui.removed.Count) { $ui.found = $true }
         $status = if ($ui.note) { $ui.note } elseif ($ui.removed.Count) { "removed $($ui.removed.Count)" } else { 'nothing there' }
         if ($fancy) {
-            ClearWalk
+            if ($ui.bottomRow -eq 0) { Write-Host ''; Write-Host '' }
             Write-Host '  ' -NoNewline
         } else {
             Write-Host "`r  " -NoNewline
@@ -196,6 +191,7 @@
         Write-Host " $text  " -NoNewline
         Write-Host $status -ForegroundColor DarkGray
         foreach ($item in $ui.removed) { Write-Host "      $($item.Replace($HOME, '~'))" -ForegroundColor DarkGray }
+        if ($fancy) { try { $ui.bottomRow = [Console]::CursorTop } catch {} }
         Fill (25 * $n) $ui.heading $ui.stepTag
     }
 

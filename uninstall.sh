@@ -42,7 +42,7 @@ banner() {
 ╰─╴╰─╯╵  ╰─╯   ╰─╯╵ ╵╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
 ART
   printf '\n  %suninstaller by Nam Nguyen%s\n\n' "$dim" "$reset"
-  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[H\n'; }
+  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[3J\033[H\n'; }
 }
 
 # Shown at the end, eyes closed, saying goodbye
@@ -105,8 +105,8 @@ gone() {
   done
 }
 
-# Walking dog + 40-column bar shown below the completed stages list
-pct=0 frame=0 walk_acc=0 drawn=0
+# Walking dog + 40-column bar fixed at the top; completed stages print below it
+pct=0 frame=0 walk_acc=0 drawn=0 below=0
 ground='--_-__-____----_-___-____'
 advance() {
   walk_acc=$((walk_acc + $1))
@@ -131,7 +131,10 @@ draw() {
     if [ "$i" -lt "$filled" ]; then done_part="${done_part}█"; else todo_part="${todo_part}░"; fi
     i=$((i + 1))
   done
-  if [ "$drawn" = 0 ]; then printf '\n'; else printf '\r\033[9A'; fi
+  if [ "$drawn" = 1 ]; then
+    up=$((9 + below))
+    printf '\r\033[%dA' "$up"
+  fi
   drawn=1
   printf '  %s%s%s\033[K\n' "$bold" "$t0" "$reset"
   printf '  %s%s%s\033[K\n' "$bold" "$t1" "$reset"
@@ -143,12 +146,14 @@ draw() {
   printf '\033[K\n'
   printf '  %s>%s %s%-16s%s%s%20s%s\033[K\n' "$bold" "$reset" "$accent" "$1" "$reset" "$dim" "$2" "$reset"
   printf '  %s%s%s%s%s%s  %3d%%\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct"
+  [ "$below" -eq 0 ] || printf '\r\033[%dB' "$below"
 }
 
 clear_walk() {
   [ "$fancy" = 1 ] && [ "$drawn" = 1 ] || return 0
-  printf '\r\033[9A\033[J'
+  printf '\n'
   drawn=0
+  below=0
 }
 
 fill() {
@@ -163,7 +168,7 @@ fill() {
   draw "$2" "$3"
 }
 
-# stage <n> <label> <function>: animate the walking dog below, then print what was removed above
+# stage <n> <label> <function>: animate the walking dog at the top, append removed parts below
 total_stages=4
 messy='' # set when something failed or stayed, so the list stays on screen
 found='' # set when there was anything of Lupo to remove
@@ -201,9 +206,17 @@ stage() {
   else
     status="nothing there"
   fi
-  clear_walk
+  if [ "$fancy" = 1 ] && [ "$below" -eq 0 ]; then
+    printf '\n\n'
+    below=2
+  fi
   printf '  %s %s  %s%s%s\n' "$mark" "$label" "$dim" "$status" "$reset"
-  { sed 's/^/      /' "$tmp/removed"; sed 's/^/      kept /' "$tmp/kept"; } | sed "s|$HOME|~|" | while IFS= read -r line; do printf '%s%s%s\n' "$dim" "$line" "$reset"; done
+  below=$((below + 1))
+  { sed 's/^/      /' "$tmp/removed"; sed 's/^/      kept /' "$tmp/kept"; } | sed "s|$HOME|~|" >"$tmp/lines"
+  while IFS= read -r line; do
+    printf '%s%s%s\n' "$dim" "$line" "$reset"
+    below=$((below + 1))
+  done <"$tmp/lines"
   fill $((25 * $1)) "$heading" "$step_tag"
 }
 
