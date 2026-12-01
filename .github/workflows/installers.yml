@@ -4,7 +4,7 @@ name: Installers
 
 on:
   push:
-    paths: [install.sh, install.ps1, uninstall.sh, uninstall.ps1, .github/workflows/installers.yml]
+    paths: [install.sh, install.ps1, uninstall.sh, uninstall.ps1, launcher.sh, launcher.ps1, .github/workflows/installers.yml]
   workflow_dispatch:
 
 jobs:
@@ -16,6 +16,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Launcher smoke check
+        run: printf 'q\n' | sh launcher.sh
       - name: Edge cases (spaces, regex chars, trailing slash, running copy)
         run: |
           custom="$RUNNER_TEMP/My Apps (1)+[x]"
@@ -60,6 +62,8 @@ jobs:
         shell: powershell # Windows PowerShell 5.1, what "irm | iex" users have
     steps:
       - uses: actions/checkout@v4
+      - name: Launcher smoke check
+        run: "'q' | ./launcher.ps1"
       - name: Edge cases (spaces, brackets, trailing slash)
         run: |
           $custom = Join-Path $env:RUNNER_TEMP 'My Apps (1)+[x]'
