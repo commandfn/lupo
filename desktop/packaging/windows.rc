@@ -1,0 +1,3 @@
+// The program's icon, as resource 1: the window loads that one, and Explorer, the taskbar and the
+// Start menu shortcut show it
+1 ICON "icon.ico"

@@ -1,3 +1,7 @@
+## 0.1.7
+
+[\~] Windows shows the Lupo icon on the program, the taskbar and the Start menu, instead of a blank one
+
 ## 0.1.6
 
 [\~] Videos with Vietnamese and other non-English titles download on Windows again, instead of failing with "Invalid argument"
