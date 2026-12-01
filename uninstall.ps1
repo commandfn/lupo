@@ -16,30 +16,61 @@
         }
     } catch {}
 
-    if ($fancy) { try { Clear-Host } catch {} }
-    Write-Host ''
-    @(
-        '\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e   \u2577 \u2577\u256d\u256e\u2577\u2577\u256d\u256e\u2577\u256d\u2500\u256e\u2576\u252c\u2574\u256d\u2500\u256e\u2577  \u2577  \u256d\u2500\u2574\u256d\u2500\u256e'
-        '\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502   \u2502 \u2502\u2502\u2570\u2524\u2502\u2502\u2570\u2524\u2570\u2500\u256e \u2502 \u251c\u2500\u2524\u2502  \u2502  \u251c\u2574 \u251c\u252c\u256f'
-        '\u2570\u2500\u2574\u2570\u2500\u256f\u2575  \u2570\u2500\u256f   \u2570\u2500\u256f\u2575 \u2575\u2575\u2575 \u2575\u2570\u2500\u256f \u2575 \u2575 \u2575\u2570\u2500\u2574\u2570\u2500\u2574\u2570\u2500\u2574\u2575\u2570\u2574'
-    ) | ForEach-Object {
-        Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow
-        if ($fancy) { Start-Sleep -Milliseconds 50 }
+    $prevEnc = try { [Console]::OutputEncoding } catch { $null }
+    if ($fancy) { try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {} }
+
+    function Test-NerdFont {
+        if (-not $fancy) { return $false }
+        switch -Regex ("$($env:LUPO_NERD_FONT)") {
+            '^(0|false|no)$' { return $false }
+            '^(1|true|yes)$' { return $true }
+        }
+        if ($env:GHOSTTY_RESOURCES_DIR -or $env:WEZTERM_EXECUTABLE -or $env:TERM_PROGRAM -in 'ghostty', 'WezTerm') {
+            return $true
+        }
+        if ($env:WT_SESSION -or $env:TERM_PROGRAM -in 'vscode', 'WarpTerminal', 'Alacritty') {
+            foreach ($dir in (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'), (Join-Path $env:WINDIR 'Fonts')) {
+                if (Get-ChildItem -LiteralPath $dir -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)nerd|NF[-.]' } | Select-Object -First 1) {
+                    return $true
+                }
+            }
+        }
+        return $false
     }
-    Write-Host ''
-    Write-Host '  uninstaller by Nam Nguyen' -ForegroundColor DarkGray
-    Write-Host ''
-    if ($fancy) {
-        try { [Console]::CursorVisible = $false } catch {}
-        Start-Sleep -Milliseconds 1100
+    $nerd = Test-NerdFont
+    $icoPrompt = if ($nerd) { [string][char]0xf054 } else { '>' }
+    $icoOk = if ($nerd) { [char]0xf00c } else { [char]0x2713 }
+
+    if ($fancy -and $env:LUPO_FROM_LAUNCHER) {
         try { Clear-Host } catch {}
+        try { [Console]::CursorVisible = $false } catch {}
         Write-Host ''
+    } else {
+        if ($fancy) { try { Clear-Host } catch {} }
+        Write-Host ''
+        @(
+            '\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e   \u2577 \u2577\u256d\u256e\u2577\u2577\u256d\u256e\u2577\u256d\u2500\u256e\u2576\u252c\u2574\u256d\u2500\u256e\u2577  \u2577  \u256d\u2500\u2574\u256d\u2500\u256e'
+            '\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502   \u2502 \u2502\u2502\u2570\u2524\u2502\u2502\u2570\u2524\u2570\u2500\u256e \u2502 \u251c\u2500\u2524\u2502  \u2502  \u251c\u2574 \u251c\u252c\u256f'
+            '\u2570\u2500\u2574\u2570\u2500\u256f\u2575  \u2570\u2500\u256f   \u2570\u2500\u256f\u2575 \u2575\u2575\u2575 \u2575\u2570\u2500\u256f \u2575 \u2575 \u2575\u2570\u2500\u2574\u2570\u2500\u2574\u2570\u2500\u2574\u2575\u2570\u2574'
+        ) | ForEach-Object {
+            Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow
+            if ($fancy) { Start-Sleep -Milliseconds 50 }
+        }
+        Write-Host ''
+        Write-Host '  uninstaller by Nam Nguyen' -ForegroundColor DarkGray
+        Write-Host ''
+        if ($fancy) {
+            try { [Console]::CursorVisible = $false } catch {}
+            Start-Sleep -Milliseconds 1100
+            try { Clear-Host } catch {}
+            Write-Host ''
+        }
     }
 
     $appId = '{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1' # the Windows setup's id (packaging/windows.iss)
     $ui = @{
         removed = @(); note = ''; bytes = [long]0; messy = $false; found = $false
-        pct = 0; frame = 0; walkAcc = 0; drawn = $false; ground = '--_-__-____----_-___-____'
+        pct = 0; frame = 0; walkAcc = 0; steps = 0; drawn = $false; ground = '--_-__-____----_-___-____'
         heading = ''; stepTag = ''; topRow = 0; bottomRow = 0
     }
 
@@ -48,6 +79,7 @@
         while ($ui.walkAcc -ge 4) {
             $ui.walkAcc -= 4
             $ui.frame = ($ui.frame + 1) % 4
+            $ui.steps++
             $g = $ui.ground
             $ui.ground = $g.Substring($g.Length - 1) + $g.Substring(0, $g.Length - 1)
         }
@@ -70,15 +102,16 @@
             try { $ui.topRow = [Console]::CursorTop } catch {}
         }
         $ui.drawn = $true
+        $eye = if (($ui.steps % 16) -eq 15) { '-' } else { 'e' }
         Write-Host (& $pad "  $t0") -ForegroundColor White
         Write-Host (& $pad "  $t1") -ForegroundColor White
-        Write-Host (& $pad '    o____/e ) )________________\\') -ForegroundColor White
+        Write-Host (& $pad "    o____/$eye ) )________________\\") -ForegroundColor White
         Write-Host (& $pad '     \____                       )') -ForegroundColor White
         Write-Host (& $pad '            \___________________/') -ForegroundColor White
         Write-Host (& $pad "  $legs") -ForegroundColor White
         Write-Host (& $pad "    $($ui.ground)") -ForegroundColor DarkGray
         Write-Host (& $pad '')
-        Write-Host '  > ' -NoNewline -ForegroundColor White
+        Write-Host "  $icoPrompt " -NoNewline -ForegroundColor White
         Write-Host ($heading.PadRight(16)) -NoNewline -ForegroundColor DarkYellow
         $rightText = $tag.PadLeft(20)
         $restPad = [Math]::Max(0, $width - 40)
@@ -187,7 +220,7 @@
         } else {
             Write-Host "`r  " -NoNewline
         }
-        if ($ok) { Write-Host ([char]0x2713) -NoNewline -ForegroundColor Green } else { Write-Host 'x' -NoNewline -ForegroundColor Red }
+        if ($ok) { Write-Host $icoOk -NoNewline -ForegroundColor Green } else { Write-Host 'x' -NoNewline -ForegroundColor Red }
         Write-Host " $text  " -NoNewline
         Write-Host $status -ForegroundColor DarkGray
         foreach ($item in $ui.removed) { Write-Host "      $($item.Replace($HOME, '~'))" -ForegroundColor DarkGray }
@@ -322,5 +355,6 @@ __/o \-//--\   \_/
         Write-Host ''
     } finally {
         if ($fancy) { try { [Console]::CursorVisible = $true } catch {} }
+        if ($prevEnc) { try { [Console]::OutputEncoding = $prevEnc } catch {} }
     }
 }

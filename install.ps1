@@ -19,34 +19,64 @@
         }
     } catch {}
 
-    # Start on a clean screen (some hosts, like a redirected one, can't clear)
-    if ($fancy) { try { Clear-Host } catch {} }
-    Write-Host ''
-    @(
-        '\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e   \u2577\u256d\u256e\u2577\u256d\u2500\u256e\u2576\u252c\u2574\u256d\u2500\u256e\u2577  \u2577  \u256d\u2500\u2574\u256d\u2500\u256e'
-        '\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502   \u2502\u2502\u2570\u2524\u2570\u2500\u256e \u2502 \u251c\u2500\u2524\u2502  \u2502  \u251c\u2574 \u251c\u252c\u256f'
-        '\u2570\u2500\u2574\u2570\u2500\u256f\u2575  \u2570\u2500\u256f   \u2575\u2575 \u2575\u2570\u2500\u256f \u2575 \u2575 \u2575\u2570\u2500\u2574\u2570\u2500\u2574\u2570\u2500\u2574\u2575\u2570\u2574'
-    ) | ForEach-Object {
-        Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow
-        if ($fancy) { Start-Sleep -Milliseconds 50 }
+    $prevEnc = try { [Console]::OutputEncoding } catch { $null }
+    if ($fancy) { try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {} }
+
+    function Test-NerdFont {
+        if (-not $fancy) { return $false }
+        switch -Regex ("$($env:LUPO_NERD_FONT)") {
+            '^(0|false|no)$' { return $false }
+            '^(1|true|yes)$' { return $true }
+        }
+        if ($env:GHOSTTY_RESOURCES_DIR -or $env:WEZTERM_EXECUTABLE -or $env:TERM_PROGRAM -in 'ghostty', 'WezTerm') {
+            return $true
+        }
+        if ($env:WT_SESSION -or $env:TERM_PROGRAM -in 'vscode', 'WarpTerminal', 'Alacritty') {
+            foreach ($dir in (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'), (Join-Path $env:WINDIR 'Fonts')) {
+                if (Get-ChildItem -LiteralPath $dir -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)nerd|NF[-.]' } | Select-Object -First 1) {
+                    return $true
+                }
+            }
+        }
+        return $false
     }
-    Write-Host ''
-    Write-Host '  bootstrapper by Nam Nguyen' -ForegroundColor DarkGray
-    Write-Host ''
-    if ($fancy) {
-        try { [Console]::CursorVisible = $false } catch {}
-        Start-Sleep -Milliseconds 1100
+    $icoPrompt = if (Test-NerdFont) { [string][char]0xf054 } else { '>' }
+
+    # Start on a clean screen (some hosts, like a redirected one, can't clear)
+    if ($fancy -and $env:LUPO_FROM_LAUNCHER) {
         try { Clear-Host } catch {}
+        try { [Console]::CursorVisible = $false } catch {}
         Write-Host ''
+    } else {
+        if ($fancy) { try { Clear-Host } catch {} }
+        Write-Host ''
+        @(
+            '\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e   \u2577\u256d\u256e\u2577\u256d\u2500\u256e\u2576\u252c\u2574\u256d\u2500\u256e\u2577  \u2577  \u256d\u2500\u2574\u256d\u2500\u256e'
+            '\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502   \u2502\u2502\u2570\u2524\u2570\u2500\u256e \u2502 \u251c\u2500\u2524\u2502  \u2502  \u251c\u2574 \u251c\u252c\u256f'
+            '\u2570\u2500\u2574\u2570\u2500\u256f\u2575  \u2570\u2500\u256f   \u2575\u2575 \u2575\u2570\u2500\u256f \u2575 \u2575 \u2575\u2570\u2500\u2574\u2570\u2500\u2574\u2570\u2500\u2574\u2575\u2570\u2574'
+        ) | ForEach-Object {
+            Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow
+            if ($fancy) { Start-Sleep -Milliseconds 50 }
+        }
+        Write-Host ''
+        Write-Host '  bootstrapper by Nam Nguyen' -ForegroundColor DarkGray
+        Write-Host ''
+        if ($fancy) {
+            try { [Console]::CursorVisible = $false } catch {}
+            Start-Sleep -Milliseconds 1100
+            try { Clear-Host } catch {}
+            Write-Host ''
+        }
     }
 
     # One bar for the whole install, with the walking dog and stage heading above it
-    $ui = @{ pct = 0; frame = 0; walkAcc = 0; drawn = $false; lastPlain = ''; detail = ''; ground = '--_-__-____----_-___-____' }
+    $ui = @{ pct = 0; frame = 0; walkAcc = 0; steps = 0; drawn = $false; lastPlain = ''; detail = ''; ground = '--_-__-____----_-___-____' }
     function Advance([int]$n) {
         $ui.walkAcc += $n
         while ($ui.walkAcc -ge 4) {
             $ui.walkAcc -= 4
             $ui.frame = ($ui.frame + 1) % 4
+            $ui.steps++
             $ui.ground = $ui.ground.Substring(2) + $ui.ground.Substring(0, 2)
         }
     }
@@ -84,15 +114,16 @@
             try { [Console]::SetCursorPosition(0, [Math]::Max(0, [Console]::CursorTop - 9)) } catch {}
         }
         $ui.drawn = $true
+        $eye = if (($ui.steps % 16) -eq 15) { '-' } else { 'e' }
         Write-Host (& $pad "  $t0") -ForegroundColor White
         Write-Host (& $pad "  $t1") -ForegroundColor White
-        Write-Host (& $pad '   //________________( ( e\____o') -ForegroundColor White
+        Write-Host (& $pad "   //________________( ( $eye\____o") -ForegroundColor White
         Write-Host (& $pad '  (                       ____/') -ForegroundColor White
         Write-Host (& $pad '   \___________________/') -ForegroundColor White
         Write-Host (& $pad "  $legs") -ForegroundColor White
         Write-Host (& $pad "  $($ui.ground)") -ForegroundColor DarkGray
         Write-Host (& $pad '')
-        Write-Host '  > ' -NoNewline -ForegroundColor White
+        Write-Host "  $icoPrompt " -NoNewline -ForegroundColor White
         Write-Host ($heading.PadRight(16)) -NoNewline -ForegroundColor DarkYellow
         $rightText = $ui.detail.PadLeft(20)
         $restPad = [Math]::Max(0, $width - 40)
@@ -305,6 +336,7 @@ __/o \-//--\   \_/
         Write-Host ''
     } finally {
         if ($fancy) { try { [Console]::CursorVisible = $true } catch {} }
+        if ($prevEnc) { try { [Console]::OutputEncoding = $prevEnc } catch {} }
         if ($tmp -and [IO.Directory]::Exists($tmp)) {
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         }

@@ -27,13 +27,42 @@ cleanup() {
     kill "$job" 2>/dev/null || true
     wait "$job" 2>/dev/null || true
   fi
-  [ "$fancy" = 0 ] || printf '\033[?25h' # show the cursor again
+  [ "$fancy" = 0 ] || printf '\033[?2026l\033[?25h' # show the cursor again
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+has_nerd_font() {
+  [ "$fancy" = 1 ] || return 1
+  case "${LUPO_NERD_FONT:-}" in
+    0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) return 1 ;;
+    1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss]) return 0 ;;
+  esac
+  [ -z "${GHOSTTY_RESOURCES_DIR:-}" ] && [ -z "${WEZTERM_EXECUTABLE:-}" ] || return 0
+  case "${TERM_PROGRAM:-}" in
+    ghostty | WezTerm) return 0 ;;
+    Apple_Terminal) return 1 ;;
+  esac
+  if [ "$(uname -s)" = Linux ]; then
+    if command -v fc-list >/dev/null 2>&1 && fc-list : family 2>/dev/null | grep -iqE 'nerd|symbols nerd'; then
+      return 0
+    fi
+    [ -n "$(find "$HOME/.local/share/fonts" "$HOME/.fonts" /usr/share/fonts /usr/local/share/fonts -iname '*nerd*' -print -quit 2>/dev/null || true)" ] && return 0
+    return 1
+  fi
+  ls "$HOME/Library/Fonts" /Library/Fonts 2>/dev/null | grep -iqE 'nerd|NF-' && return 0
+  return 1
+}
+
+ico_prompt='>'
+if has_nerd_font; then ico_prompt=$(printf '\357\201\224'); fi
+
 banner() {
+  if [ -n "${LUPO_FROM_LAUNCHER:-}" ] && [ "$fancy" = 1 ]; then
+    printf '\033[2J\033[3J\033[H\033[?25l\n'
+    return 0
+  fi
   # Start on a clean screen. Earlier output stays in the scrollback.
   [ "$fancy" = 0 ] || printf '\033[2J\033[H'
   printf '\n'
@@ -69,13 +98,14 @@ DOG
 }
 
 # One bar for the whole install, with the walking dog and stage heading above it
-pct=0 frame=0 walk_acc=0 drawn=0 state='' detail=''
+pct=0 frame=0 walk_acc=0 steps=0 drawn=0 state='' detail=''
 ground='--_-__-____----_-___-____'
 advance() {
   walk_acc=$((walk_acc + $1))
   while [ "$walk_acc" -ge 4 ]; do
     walk_acc=$((walk_acc - 4))
     frame=$(((frame + 1) % 4))
+    steps=$((steps + 1))
     c=${ground#?}; ground="${c}${ground%"$c"}"
     c=${ground#?}; ground="${c}${ground%"$c"}"
   done
@@ -89,6 +119,7 @@ draw() {
     2) t0='   _'; t1='  //                ____'; legs=' /   \            \  / ' ;;
     *) t0='  _ '; t1='  |/                ____'; legs='  | |             ||   ' ;;
   esac
+  if [ $((steps % 16)) -eq 15 ]; then eye='-'; else eye='e'; fi
   case $state in
     finding* | looking*) heading='LOOKING FOR LUPO' ;;
     downloading* | copying*) heading='DOWNLOADING' ;;
@@ -104,18 +135,20 @@ draw() {
     if [ "$i" -lt "$filled" ]; then done_part="${done_part}█"; else todo_part="${todo_part}░"; fi
     i=$((i + 1))
   done
-  [ "$drawn" = 0 ] || printf '\r\033[9A'
+  move=''
+  [ "$drawn" = 0 ] || move=$(printf '\r\033[9A')
   drawn=1
-  printf '  %s%s%s\033[K\n' "$bold" "$t0" "$reset"
-  printf '  %s%s%s\033[K\n' "$bold" "$t1" "$reset"
-  printf '  %s //________________( ( e\\____o%s\033[K\n' "$bold" "$reset"
-  printf '  %s(                       ____/%s\033[K\n' "$bold" "$reset"
-  printf '  %s \\___________________/%s\033[K\n' "$bold" "$reset"
-  printf '  %s%s%s\033[K\n' "$bold" "$legs" "$reset"
-  printf '  %s%s%s\033[K\n' "$dim" "$ground" "$reset"
-  printf '\033[K\n'
-  printf '  %s>%s %s%-16s%s%s%20s%s\033[K\n' "$bold" "$reset" "$accent" "$heading" "$reset" "$dim" "$detail" "$reset"
-  printf '  %s%s%s%s%s%s  %3d%%\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct"
+  printf '\033[?2026h%s  %s%s%s\033[K\n  %s%s%s\033[K\n  %s //________________( ( %s\\____o%s\033[K\n  %s(                       ____/%s\033[K\n  %s \\___________________/%s\033[K\n  %s%s%s\033[K\n  %s%s%s\033[K\n\033[K\n  %s%s%s %s%-16s%s%s%20s%s\033[K\n  %s%s%s%s%s%s  %3d%%\033[K\033[?2026l' \
+    "$move" \
+    "$bold" "$t0" "$reset" \
+    "$bold" "$t1" "$reset" \
+    "$bold" "$eye" "$reset" \
+    "$bold" "$reset" \
+    "$bold" "$reset" \
+    "$bold" "$legs" "$reset" \
+    "$dim" "$ground" "$reset" \
+    "$bold" "$ico_prompt" "$reset" "$accent" "$heading" "$reset" "$dim" "$detail" "$reset" \
+    "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct"
 }
 
 # say <state>: plain output gets one line per state
