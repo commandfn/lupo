@@ -120,6 +120,9 @@
         } else {
             Write-Host '  Lupo is open. ' -NoNewline
             Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
+            # Close the window, so no prompt line shows under the dog (run from a file, this only ends the script)
+            Start-Sleep 5
+            exit
         }
         Write-Host ''
     } catch {
