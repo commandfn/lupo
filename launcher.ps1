@@ -88,13 +88,10 @@
 
     $nerd = Test-NerdFont
     $icoPtr = if ($nerd) { [string][char]0xf054 } else { [string][char]0x25b8 }
-    $icoDl  = if ($nerd) { "$([char]0xf019) " } else { '' }
-    $icoUp  = if ($nerd) { "$([char]0xf0aa) " } else { '' }
-    $icoRe  = if ($nerd) { "$([char]0xf021) " } else { '' }
-    $icoRm  = if ($nerd) { "$([char]0xf1f8) " } else { '' }
+    $icoDl  = if ($nerd) { [string][char]0xf019 } else { '' }
+    $icoUp  = if ($nerd) { [string][char]0xf0aa } else { '' }
+    $icoRm  = if ($nerd) { [string][char]0xf1f8 } else { '' }
     $icoGh  = if ($nerd) { "$([char]0xf09b) " } else { '' }
-    $icoOk  = if ($nerd) { "$([char]0xf00c) " } else { '' }
-    $dot    = [string][char]0x00b7
 
     $installed = Get-InstalledVersion
     $latest = Get-LatestVersion
@@ -103,22 +100,16 @@
     $note = ''
 
     if ($hasUpdate) {
-        $badge = "${icoUp}v$installed -> v$latest"; $badgeColor = 'DarkYellow'
         $lbl1 = '1. Update'; $ico1 = $icoUp; $desc1 = "Upgrade Lupo $installed -> $latest"
-    } elseif ($installed) {
-        $badge = "${icoOk}v$installed $dot installed"; $badgeColor = 'DarkGray'
-        $lbl1 = '1. Reinstall'; $ico1 = $icoRe; $desc1 = "Reinstall Lupo v$installed"
     } else {
-        $badge = if ($latest) { "v$latest" } else { '' }; $badgeColor = 'DarkGray'
-        $lbl1 = '1. Install'; $ico1 = $icoDl; $desc1 = 'Get Lupo for your computer'
+        $lbl1 = '1. Install'; $ico1 = $icoDl; $desc1 = 'Get or update Lupo'
     }
     $lbl2 = '2. Uninstall'; $ico2 = $icoRm; $desc2 = 'Remove Lupo completely'
 
-    $lblW = if ($nerd) { 12 } else { 14 }
-    $lbl1Pad = $ico1 + $lbl1.PadRight($lblW)
-    $lbl2Pad = $ico2 + $lbl2.PadRight($lblW)
-    $desc1Pad = $desc1.PadRight(38)
-    $desc2Pad = $desc2.PadRight(38)
+    $lbl1Pad = $lbl1.PadRight(16)
+    $lbl2Pad = $lbl2.PadRight(16)
+    $desc1Pad = $desc1.PadRight(36)
+    $desc2Pad = $desc2.PadRight(36)
 
     $logo0 = [regex]::Unescape('\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e')
     $logo1 = [regex]::Unescape('\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502')
@@ -134,12 +125,7 @@
         if ($fancy) { try { [Console]::SetCursorPosition(0, 0) } catch {} }
 
         Write-Host (& $pad '')
-        Write-Ui "  $logo0" 'DarkYellow' -NoNewline
-        if ($badge) {
-            Write-Ui (& $pad "   $badge") $badgeColor
-        } else {
-            Write-Host (& $pad '')
-        }
+        Write-Ui (& $pad "  $logo0") 'DarkYellow'
         Write-Ui "  $logo1" 'DarkYellow' -NoNewline
         Write-Ui (& $pad '   Paste a link, get the file, move on.')
         Write-Ui "  $logo2" 'DarkYellow' -NoNewline
@@ -157,24 +143,40 @@
 
         Write-Ui (& $pad "  $boxTop") 'DarkGray'
         foreach ($row in @(
-            @{ idx = 1; lbl = $lbl1Pad; desc = $desc1Pad },
-            @{ idx = 2; lbl = $lbl2Pad; desc = $desc2Pad }
+            @{ idx = 1; ico = $ico1; rawLbl = $lbl1; rawDesc = $desc1; lbl = $lbl1Pad; desc = $desc1Pad },
+            @{ idx = 2; ico = $ico2; rawLbl = $lbl2; rawDesc = $desc2; lbl = $lbl2Pad; desc = $desc2Pad }
         )) {
             $active = ($sel -eq $row.idx)
-            Write-Ui "  $bar  " 'DarkGray' -NoNewline
-            if ($active) {
-                Write-Ui "$icoPtr " 'DarkYellow' -NoNewline
-                Write-Ui $row.lbl 'DarkYellow' -NoNewline
-                Write-Ui $row.desc -NoNewline
+            if ($fancy -and $nerd) {
+                $rowTop = [Console]::CursorTop
+                Write-Ui ('  ' + $bar + (' ' * 56) + $bar) 'DarkGray' -NoNewline
+                Write-Host (' ' * [Math]::Max(0, $width - 60)) -NoNewline
+                if ($active) {
+                    [Console]::SetCursorPosition(5, $rowTop); Write-Ui $icoPtr 'DarkYellow' -NoNewline
+                    [Console]::SetCursorPosition(8, $rowTop); Write-Ui $row.ico 'DarkYellow' -NoNewline
+                    [Console]::SetCursorPosition(11, $rowTop); Write-Ui $row.rawLbl 'DarkYellow' -NoNewline
+                    [Console]::SetCursorPosition(27, $rowTop); Write-Ui $row.rawDesc -NoNewline
+                } else {
+                    [Console]::SetCursorPosition(8, $rowTop); Write-Ui $row.ico 'DarkGray' -NoNewline
+                    [Console]::SetCursorPosition(11, $rowTop); Write-Ui $row.rawLbl -NoNewline
+                    [Console]::SetCursorPosition(27, $rowTop); Write-Ui $row.rawDesc 'DarkGray' -NoNewline
+                }
+                [Console]::SetCursorPosition(59, $rowTop); Write-Ui $bar 'DarkGray'
             } else {
-                Write-Ui "  $($row.lbl)$($row.desc)" 'DarkGray' -NoNewline
-            }
-            if ($fancy) {
-                try { [Console]::CursorLeft = 59 } catch {}
-                Write-Ui $bar 'DarkGray' -NoNewline
-                Write-Host (' ' * [Math]::Max(0, $width - 60))
-            } else {
-                Write-Ui $bar 'DarkGray'
+                Write-Ui "  $bar  " 'DarkGray' -NoNewline
+                if ($active) {
+                    Write-Ui "$icoPtr " 'DarkYellow' -NoNewline
+                    Write-Ui $row.lbl 'DarkYellow' -NoNewline
+                    Write-Ui $row.desc -NoNewline
+                } else {
+                    Write-Ui "  $($row.lbl)$($row.desc)" 'DarkGray' -NoNewline
+                }
+                if ($fancy) {
+                    Write-Ui $bar 'DarkGray' -NoNewline
+                    Write-Host (' ' * [Math]::Max(0, $width - 60))
+                } else {
+                    Write-Ui $bar 'DarkGray'
+                }
             }
         }
         Write-Ui (& $pad "  $boxBot") 'DarkGray'
