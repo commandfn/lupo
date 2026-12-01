@@ -33,10 +33,15 @@
     Write-Host ''
     Write-Host '  bootstrapper by Nam Nguyen' -ForegroundColor DarkGray
     Write-Host ''
-    if ($fancy) { try { [Console]::CursorVisible = $false } catch {} }
+    if ($fancy) {
+        try { [Console]::CursorVisible = $false } catch {}
+        Start-Sleep -Milliseconds 700
+        try { Clear-Host } catch {}
+        Write-Host ''
+    }
 
     # One bar for the whole install, with the walking dog and stage heading above it
-    $ui = @{ pct = 0; tick = 0; frame = 0; walkAcc = 0; drawn = $false; lastPlain = ''; ground = '--_-__-____----_-___-____' }
+    $ui = @{ pct = 0; frame = 0; walkAcc = 0; drawn = $false; lastPlain = ''; detail = ''; ground = '--_-__-____----_-___-____' }
     function Advance([int]$n) {
         $ui.walkAcc += $n
         while ($ui.walkAcc -ge 4) {
@@ -53,8 +58,6 @@
             }
             return
         }
-        $ui.tick++
-        $spin = if ($ui.pct -ge 100) { '*' } else { '|/-\'[$ui.tick % 4] }
         $filled = [int][Math]::Floor($ui.pct * 32 / 100)
         $width = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
         $pad = { param([string]$s) if ($s.Length -gt $width) { $s.Substring(0, $width) } else { $s.PadRight($width) } }
@@ -65,12 +68,13 @@
             default { $t0 = '  _ '; $t1 = '  |/                ____'; $legs = '  | |             ||   ' }
         }
         $heading = switch -Wildcard ($state) {
+            'finding*'     { 'FINDING RELEASE' }
             'downloading*' { 'DOWNLOADING' }
             'copying*'     { 'DOWNLOADING' }
             'checking*'    { 'VERIFYING' }
             'unpacking*'   { 'UNPACKING' }
             'installing*'  { 'INSTALLING' }
-            'adding*'      { 'INSTALLING' }
+            'adding*'      { 'ADDING SHORTCUT' }
             'opening*'     { 'LAUNCHING' }
             'ready'        { 'READY' }
             default        { 'PREPARING' }
@@ -88,16 +92,15 @@
         Write-Host (& $pad "  $($ui.ground)") -ForegroundColor DarkGray
         Write-Host (& $pad '')
         Write-Host '  > ' -NoNewline -ForegroundColor White
-        $headPad = [Math]::Max(0, $width - 4)
-        $headText = if ($heading.Length -gt $headPad) { $heading.Substring(0, $headPad) } else { $heading.PadRight($headPad) }
-        Write-Host $headText -ForegroundColor DarkYellow
-        $room = [Math]::Min(45, [Math]::Max(0, $width - 34))
-        $tail = (' {0,3}%  {1} {2}' -f $ui.pct, $spin, $state)
-        $tail = if ($tail.Length -gt $room) { $tail.Substring(0, $room) } else { $tail.PadRight($room) }
+        Write-Host ($heading.PadRight(16)) -NoNewline -ForegroundColor DarkYellow
+        $rightText = $ui.detail.PadLeft(20)
+        $restPad = [Math]::Max(0, $width - 40)
+        Write-Host ($rightText + (' ' * $restPad)) -ForegroundColor DarkGray
         Write-Host '  ' -NoNewline
         Write-Host ([string][char]0x2588 * $filled) -NoNewline -ForegroundColor DarkYellow
         Write-Host ([string][char]0x2591 * (32 - $filled)) -NoNewline -ForegroundColor DarkGray
-        Write-Host $tail -NoNewline
+        $pctText = ('  {0,3}%' -f $ui.pct) + (' ' * [Math]::Max(0, $width - 40))
+        Write-Host $pctText -NoNewline
     }
     function Fill([int]$to, [string]$state) {
         if (-not $fancy) {
@@ -161,8 +164,9 @@
                     $have += $n
                     if ($total -gt 0 -and $clock.ElapsedMilliseconds -ge 100) {
                         $ui.pct = [int](5 + [Math]::Min(1, $have / $total) * 79)
+                        $ui.detail = '{0:N1} / {1:N1} MB' -f ($have / 1MB), ($total / 1MB)
                         Advance 4
-                        Draw ('downloading Lupo  {0:N1} / {1:N1} MB' -f ($have / 1MB), ($total / 1MB))
+                        Draw $state
                         $clock.Restart()
                     }
                 }
@@ -171,8 +175,10 @@
                 if ($in) { $in.Close() }
                 $response.Close()
             }
+            if ($total -gt 0) { $ui.detail = '{0:N1} / {1:N1} MB' -f ($total / 1MB), ($total / 1MB) }
             Fill 84 $state
 
+            $ui.detail = ''
             $state = 'checking download'
             Draw $state
             $wc = New-Object Net.WebClient
@@ -263,13 +269,15 @@
         Write-Host ''
         # The dog arrives once everything is installed, as Lupo starts
         @'
-   _
-  //                ____
- //________________( ( e\____o
-(                       ____/
- \___________________/
-  \  /           /   \
---_-__-____----_-___-____
+        __
+     __/o \_
+     \____  \
+         /   \
+   __   //\   \
+__/o \-//--\   \_/
+\____  ___  \  |
+     ||   \ |\ |
+    _||   _||_||
 '@ -split "`r?`n" | ForEach-Object {
             Write-Host "  $_"
             if ($fancy) { Start-Sleep -Milliseconds 30 }

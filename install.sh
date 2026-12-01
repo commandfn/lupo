@@ -46,7 +46,7 @@ banner() {
 ╰─╴╰─╯╵  ╰─╯   ╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
 ART
   printf '\n  %sbootstrapper by Nam Nguyen%s\n\n' "$dim" "$reset"
-  [ "$fancy" = 0 ] || printf '\033[?25l' # hide the cursor while animating
+  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 0.7; printf '\033[2J\033[H\n'; }
 }
 
 # Shown once everything is installed, as Lupo starts
@@ -56,18 +56,20 @@ dog() {
     printf '  %s%s%s\n' "$bold" "$line" "$reset"
     [ "$fancy" = 0 ] || sleep 0.03
   done <<'DOG'
-   _
-  //                ____
- //________________( ( e\____o
-(                       ____/
- \___________________/
-  \  /           /   \
---_-__-____----_-___-____
+        __
+     __/o \_
+     \____  \
+         /   \
+   __   //\   \
+__/o \-//--\   \_/
+\____  ___  \  |
+     ||   \ |\ |
+    _||   _||_||
 DOG
 }
 
 # One bar for the whole install, with the walking dog and stage heading above it
-pct=0 tick=0 frame=0 walk_acc=0 drawn=0 state=''
+pct=0 frame=0 walk_acc=0 drawn=0 state='' detail=''
 ground='--_-__-____----_-___-____'
 advance() {
   walk_acc=$((walk_acc + $1))
@@ -81,9 +83,6 @@ advance() {
 
 draw() {
   [ "$fancy" = 1 ] || return 0
-  tick=$(((tick + 1) % 4))
-  case $tick in 0) spin='|' ;; 1) spin='/' ;; 2) spin='-' ;; *) spin='\' ;; esac
-  [ "$pct" -lt 100 ] || spin='✓'
   case $frame in
     0) t0='   _'; t1='  //                ____'; legs='  \  /           /   \ ' ;;
     1) t0='  _ '; t1='  |/                ____'; legs='   ||             | |  ' ;;
@@ -91,10 +90,11 @@ draw() {
     *) t0='  _ '; t1='  |/                ____'; legs='  | |             ||   ' ;;
   esac
   case $state in
+    finding*) heading='FINDING RELEASE' ;;
     downloading* | copying*) heading='DOWNLOADING' ;;
     checking*) heading='VERIFYING' ;;
     unpacking*) heading='UNPACKING' ;;
-    installing* | adding*) heading='INSTALLING' ;;
+    installing*) heading='INSTALLING' ;;
     opening*) heading='LAUNCHING' ;;
     ready) heading='READY' ;;
     *) heading='PREPARING' ;;
@@ -114,13 +114,14 @@ draw() {
   printf '  %s%s%s\033[K\n' "$bold" "$legs" "$reset"
   printf '  %s%s%s\033[K\n' "$dim" "$ground" "$reset"
   printf '\033[K\n'
-  printf '  %s>%s %s%s%s\033[K\n' "$bold" "$reset" "$accent" "$heading" "$reset"
-  printf '  %s%s%s%s%s%s %3d%%  %s %s\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct" "$spin" "$state"
+  printf '  %s>%s %s%-16s%s%s%20s%s\033[K\n' "$bold" "$reset" "$accent" "$heading" "$reset" "$dim" "$detail" "$reset"
+  printf '  %s%s%s%s%s%s  %3d%%\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct"
 }
 
 # say <state>: plain output gets one line per state
 say() {
   state=$1
+  detail=''
   if [ "$fancy" = 1 ]; then draw; else printf '  %s\n' "$state"; fi
 }
 
@@ -177,7 +178,7 @@ download() {
   while [ "$fancy" = 1 ] && kill -0 "$job" 2>/dev/null; do
     if [ "$total" -gt 0 ] && [ -f "$2" ]; then
       have=$(($(wc -c <"$2")))
-      state=$(awk -v h="$have" -v t="$total" 'BEGIN { printf "downloading Lupo  %.1f / %.1f MB", h / 1048576, t / 1048576 }')
+      detail=$(awk -v h="$have" -v t="$total" 'BEGIN { printf "%.1f / %.1f MB", h / 1048576, t / 1048576 }')
       pct=$((5 + have * 80 / total))
       [ "$pct" -le 85 ] || pct=85
     fi
@@ -188,7 +189,7 @@ download() {
   wait "$job" || die "download failed: $1"
   job=''
   : >"$tmp/log"
-  state="downloading Lupo"
+  [ "$total" -le 0 ] || detail=$(awk -v t="$total" 'BEGIN { printf "%.1f / %.1f MB", t / 1048576, t / 1048576 }')
   fill 85
 }
 
