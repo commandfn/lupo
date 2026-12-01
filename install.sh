@@ -51,13 +51,15 @@ dog() {
     printf '  %s%s%s\n' "$bold" "$line" "$reset"
     [ "$fancy" = 0 ] || sleep 0.03
   done <<'DOG'
-              /\___________/\
-             /  \         /  \
-            / /\ \_______/ /\ \
-              |   o     o   |
-              |      ▼      |
-               \    \U/    /
-           ____(")_______(")____
+        __
+     __/o \_
+     \____  \
+         /   \
+   __   //\   \
+__/o \-//--\   \_/
+\____  ___  \  |
+     ||   \ |\ |
+    _||   _||_||
 DOG
 }
 
@@ -249,7 +251,8 @@ else
 fi
 state="ready"
 fill 100
-[ "$fancy" = 0 ] || printf '\n'
+# A clean screen for the dog: hold the finished bar a moment, then clear it and the logo
+[ "$fancy" = 0 ] || { sleep 0.6; printf '\033[2J\033[H'; }
 dog
 
 if [ "$opened" = 1 ]; then

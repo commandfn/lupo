@@ -103,16 +103,21 @@
         }
         Fill 100 'ready'
         Write-Host ''
+        # A clean screen for the dog: hold the finished bar a moment, then clear it and the logo
+        Start-Sleep -Milliseconds 600
+        try { Clear-Host } catch {}
         Write-Host ''
         # The dog arrives once everything is installed, as Lupo starts
         @'
-              /\___________/\
-             /  \         /  \
-            / /\ \_______/ /\ \
-              |   o     o   |
-              |      v      |
-               \    \U/    /
-           ____(")_______(")____
+        __
+     __/o \_
+     \____  \
+         /   \
+   __   //\   \
+__/o \-//--\   \_/
+\____  ___  \  |
+     ||   \ |\ |
+    _||   _||_||
 '@ -split "`r?`n" | ForEach-Object { Write-Host "  $_"; Start-Sleep -Milliseconds 30 }
         Write-Host ''
         if ($env:LUPO_NO_OPEN) {
