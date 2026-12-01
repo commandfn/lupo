@@ -2,21 +2,23 @@
 #   irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex
 # Running it again updates Lupo, then opens it ($env:LUPO_NO_OPEN = 1 doesn't).
 # $env:LUPO_DIR overrides where it goes.
+# $env:LUPO_ARCHIVE installs a local .zip instead of downloading one.
 
 # A script block, so "irm | iex" leaves no variables or settings behind in your window
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $prevProto = [Net.ServicePointManager]::SecurityProtocol
+    [Net.ServicePointManager]::SecurityProtocol = $prevProto -bor [Net.SecurityProtocolType]::Tls12
 
     # Start on a clean screen (some hosts, like a redirected one, can't clear)
     try { Clear-Host } catch {}
     Write-Host ''
-    @'
-╷  ╷ ╷╭─╮╭─╮   ╷╭╮╷╭─╮╶┬╴╭─╮╷  ╷  ╭─╴╭─╮
-│  │ │├─╯│ │   ││╰┤╰─╮ │ ├─┤│  │  ├╴ ├┬╯
-╰─╴╰─╯╵  ╰─╯   ╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
-'@ -split "`r?`n" | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkYellow; Start-Sleep -Milliseconds 50 }
+    @(
+        '\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e   \u2577\u256d\u256e\u2577\u256d\u2500\u256e\u2576\u252c\u2574\u256d\u2500\u256e\u2577  \u2577  \u256d\u2500\u2574\u256d\u2500\u256e'
+        '\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502   \u2502\u2502\u2570\u2524\u2570\u2500\u256e \u2502 \u251c\u2500\u2524\u2502  \u2502  \u251c\u2574 \u251c\u252c\u256f'
+        '\u2570\u2500\u2574\u2570\u2500\u256f\u2575  \u2570\u2500\u256f   \u2575\u2575 \u2575\u2570\u2500\u256f \u2575 \u2575 \u2575\u2570\u2500\u2574\u2570\u2500\u2574\u2570\u2500\u2574\u2575\u2570\u2574'
+    ) | ForEach-Object { Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow; Start-Sleep -Milliseconds 50 }
     Write-Host ''
     Write-Host '  bootstrapper by Nam Nguyen' -ForegroundColor DarkGray
     Write-Host ''
@@ -27,10 +29,14 @@
         $ui.tick++
         $spin = if ($ui.pct -ge 100) { '*' } else { '|/-\'[$ui.tick % 4] }
         $filled = [int][Math]::Floor($ui.pct * 32 / 100)
+        $width = try { [Math]::Max(40, [Console]::WindowWidth - 1) } catch { 79 }
+        $room = [Math]::Min(45, [Math]::Max(0, $width - 34))
+        $tail = (' {0,3}%  {1} {2}' -f $ui.pct, $spin, $state)
+        $tail = if ($tail.Length -gt $room) { $tail.Substring(0, $room) } else { $tail.PadRight($room) }
         Write-Host "`r  " -NoNewline
         Write-Host ([string][char]0x2588 * $filled) -NoNewline -ForegroundColor DarkYellow
         Write-Host ([string][char]0x2591 * (32 - $filled)) -NoNewline -ForegroundColor DarkGray
-        Write-Host (' {0,3}%  {1} {2}' -f $ui.pct, $spin, $state).PadRight(50) -NoNewline
+        Write-Host $tail -NoNewline
     }
     function Fill([int]$to, [string]$state) {
         while ($ui.pct -lt $to) {
@@ -42,61 +48,136 @@
     }
 
     $repo = 'commandfn/lupo'
-    $dir = if ($env:LUPO_DIR) { $env:LUPO_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Lupo' }
-    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' }
-    $zip = Join-Path ([IO.Path]::GetTempPath()) "lupo-windows-$arch.zip"
-    $state = 'finding the newest Lupo'
+    $tmp = $null
+    $state = 'getting ready'
 
     try {
-        Draw $state
-        $response = [Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest/download/lupo-windows-$arch.zip").GetResponse()
-        Fill 5 $state
+        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' }
+                elseif ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'AMD64') { 'x64' }
+                else { throw "no build for $($env:PROCESSOR_ARCHITECTURE) Windows yet" }
+        $rawDir = if ($env:LUPO_DIR) { $env:LUPO_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Lupo' }
+        $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($rawDir).TrimEnd('\', '/')
+        if ($dir -match '^[A-Za-z]:$') { $dir += '\' }
+        if ([IO.File]::Exists($dir)) { throw "can't install into $dir (not a folder)" }
+        $noOpen = $env:LUPO_NO_OPEN -and $env:LUPO_NO_OPEN -notin '0', 'false', 'no'
 
-        # The bar follows the bytes received (5% to 85%)
-        $state = 'downloading Lupo'
-        $total = $response.ContentLength
-        $in = $response.GetResponseStream()
-        $out = [IO.File]::Create($zip)
-        try {
-            $buffer = New-Object byte[] 65536
-            $have = 0
-            $clock = [Diagnostics.Stopwatch]::StartNew()
-            while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                $out.Write($buffer, 0, $n)
-                $have += $n
-                if ($total -gt 0 -and $clock.ElapsedMilliseconds -ge 100) {
-                    $ui.pct = [int](5 + [Math]::Min(1, $have / $total) * 80)
-                    Draw ('downloading Lupo  {0:N1} / {1:N1} MB' -f ($have / 1MB), ($total / 1MB))
-                    $clock.Restart()
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('lupo-install-' + [Guid]::NewGuid().ToString('N'))
+        [IO.Directory]::CreateDirectory($tmp) | Out-Null
+        $file = "lupo-windows-$arch.zip"
+        $zip = Join-Path $tmp $file
+
+        if ($env:LUPO_ARCHIVE) {
+            $state = 'copying the local build'
+            Draw $state
+            Copy-Item -LiteralPath $env:LUPO_ARCHIVE -Destination $zip -Force
+            Fill 88 $state
+        } else {
+            $base = if ($env:LUPO_RELEASE_URL) { $env:LUPO_RELEASE_URL } else { "https://github.com/$repo/releases/latest/download" }
+            $state = 'finding the newest Lupo'
+            Draw $state
+            $response = [Net.HttpWebRequest]::Create("$base/$file").GetResponse()
+            Fill 5 $state
+
+            # The bar follows the bytes received (5% to 84%)
+            $state = 'downloading Lupo'
+            $total = $response.ContentLength
+            $in = $null
+            $out = $null
+            try {
+                $in = $response.GetResponseStream()
+                $out = [IO.File]::Create($zip)
+                $buffer = New-Object byte[] 65536
+                $have = 0
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                while (($n = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    $out.Write($buffer, 0, $n)
+                    $have += $n
+                    if ($total -gt 0 -and $clock.ElapsedMilliseconds -ge 100) {
+                        $ui.pct = [int](5 + [Math]::Min(1, $have / $total) * 79)
+                        Draw ('downloading Lupo  {0:N1} / {1:N1} MB' -f ($have / 1MB), ($total / 1MB))
+                        $clock.Restart()
+                    }
                 }
+            } finally {
+                if ($out) { $out.Close() }
+                if ($in) { $in.Close() }
+                $response.Close()
             }
-        } finally {
-            $out.Close()
-            $response.Close()
+            Fill 84 $state
+
+            $state = 'checking download'
+            Draw $state
+            $wc = New-Object Net.WebClient
+            try { $sums = $wc.DownloadString("$base/SHA256SUMS") } finally { $wc.Dispose() }
+            $want = $sums -split "`r?`n" | ForEach-Object {
+                if ($_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($file))$") { $Matches[1].ToLower() }
+            } | Select-Object -First 1
+            if (-not $want) { throw "missing $file in SHA256SUMS" }
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() -ne $want) {
+                throw "SHA-256 mismatch for $file"
+            }
+            Fill 88 $state
         }
-        Fill 85 $state
+
+        $state = 'unpacking'
+        Draw $state
+        $unpack = Join-Path $tmp 'unpack'
+        Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
+        if (-not [IO.File]::Exists((Join-Path $unpack 'lupo.exe'))) {
+            throw 'archive missing lupo.exe'
+        }
+        Fill 91 $state
 
         $state = 'installing'
-        Fill 88 $state
-        # Close a running copy so its file can be replaced
-        Get-Process lupo -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" } | ForEach-Object { Stop-Process $_ -Force; $_.WaitForExit(5000) | Out-Null }
-        New-Item -ItemType Directory -Force $dir | Out-Null
-        Expand-Archive -Force $zip $dir
-        Remove-Item $zip
+        Draw $state
+        # Close a running copy in $dir so its file can be replaced
+        $prefix = $dir.TrimEnd('\') + '\'
+        Get-Process lupo -ErrorAction SilentlyContinue | ForEach-Object {
+            $p = try { $_.Path } catch { $null }
+            if ($p -and $p.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+                try { $_.WaitForExit(5000) | Out-Null } catch {}
+            }
+        }
+
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
+        $stage = Join-Path $dir '.lupo-update'
+        if ([IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        [IO.Directory]::CreateDirectory($stage) | Out-Null
+        Get-ChildItem -LiteralPath $unpack -Force | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination (Join-Path $stage $_.Name) -Force
+        }
         # Lupo isn't code-signed: drop the "downloaded from the internet" mark so SmartScreen
-        # doesn't stop it with "Windows protected your PC" (the download itself was checked over HTTPS)
-        Get-ChildItem -Recurse -File $dir | Unblock-File
+        # doesn't stop it with "Windows protected your PC"
+        Get-ChildItem -LiteralPath $stage -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+
+        $exe = Join-Path $dir 'lupo.exe'
+        $old = Join-Path $dir 'lupo.exe.old'
+        if ([IO.File]::Exists($old)) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+        if ([IO.File]::Exists($exe)) { [IO.File]::Move($exe, $old) }
+        try {
+            Get-ChildItem -LiteralPath $stage -Force | ForEach-Object {
+                $target = Join-Path $dir $_.Name
+                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+                Move-Item -LiteralPath $_.FullName -Destination $target -Force
+            }
+        } catch {
+            if ([IO.File]::Exists($old) -and -not [IO.File]::Exists($exe)) { [IO.File]::Move($old, $exe) }
+            throw
+        } finally {
+            if ([IO.File]::Exists($old)) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+            if ([IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        }
         Fill 94 $state
 
         $state = 'adding to the Start menu'
-        $exe = Join-Path $dir 'lupo.exe'
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Lupo.lnk'))
         $link.TargetPath = $exe
         $link.WorkingDirectory = $dir
         $link.Save()
         Fill 97 $state
 
-        if (-not $env:LUPO_NO_OPEN) {
+        if (-not $noOpen) {
             $state = 'opening Lupo'
             Draw $state
             Start-Process $exe -WorkingDirectory $dir
@@ -120,14 +201,11 @@ __/o \-//--\   \_/
     _||   _||_||
 '@ -split "`r?`n" | ForEach-Object { Write-Host "  $_"; Start-Sleep -Milliseconds 30 }
         Write-Host ''
-        if ($env:LUPO_NO_OPEN) {
-            Write-Host "  Lupo is ready. Find it in the Start menu."
+        if ($noOpen) {
+            Write-Host '  Lupo is ready. Find it in the Start menu.'
         } else {
             Write-Host '  Lupo is open. ' -NoNewline
             Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
-            # Close the window, so no prompt line shows under the dog (run from a file, this only ends the script)
-            Start-Sleep 5
-            exit
         }
         Write-Host ''
     } catch {
@@ -136,5 +214,10 @@ __/o \-//--\   \_/
         Write-Host "  x couldn't finish: $state" -ForegroundColor Red
         Write-Host "    $($_.Exception.Message)" -ForegroundColor Red
         Write-Host ''
+    } finally {
+        if ($tmp -and [IO.Directory]::Exists($tmp)) {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        [Net.ServicePointManager]::SecurityProtocol = $prevProto
     }
 }

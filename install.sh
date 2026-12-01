@@ -5,6 +5,7 @@
 # LUPO_DIR overrides where it goes, NO_COLOR turns colour off.
 # LUPO_ARCHIVE installs a local .tar.gz instead of downloading one.
 set -eu
+HOME="${HOME:-$(eval echo ~"$(id -un)")}"
 
 repo="commandfn/lupo"
 
@@ -21,7 +22,11 @@ fi
 tmp=$(mktemp -d)
 job=''
 cleanup() {
-  [ -z "$job" ] || kill "$job" 2>/dev/null || true
+  if [ -n "$job" ]; then
+    pkill -P "$job" 2>/dev/null || true
+    kill "$job" 2>/dev/null || true
+    wait "$job" 2>/dev/null || true
+  fi
   [ "$fancy" = 0 ] || printf '\033[?25h' # show the cursor again
   rm -rf "$tmp"
 }
@@ -117,6 +122,7 @@ step() {
   done
   wait "$job" || die "couldn't finish: $state"
   job=''
+  : >"$tmp/log"
   fill "$target"
 }
 
@@ -143,8 +149,24 @@ download() {
   done
   wait "$job" || die "download failed: $1"
   job=''
+  : >"$tmp/log"
   state="downloading Lupo"
   fill 85
+}
+
+# verify <base_url> <asset_file> <local_file>: check the archive against SHA256SUMS
+verify() {
+  curl -fsSL "$1/SHA256SUMS" -o "$tmp/SHA256SUMS"
+  want=$(awk -v f="$2" '$2 == f || $2 == "*" f { print tolower($1) }' "$tmp/SHA256SUMS")
+  [ -n "$want" ] || { echo "missing $2 in SHA256SUMS" >&2; return 1; }
+  if command -v sha256sum >/dev/null 2>&1; then
+    got=$(sha256sum "$3" | awk '{ print tolower($1) }')
+  elif command -v shasum >/dev/null 2>&1; then
+    got=$(shasum -a 256 "$3" | awk '{ print tolower($1) }')
+  else
+    got=$(openssl dgst -sha256 "$3" | awk '{ print tolower($NF) }')
+  fi
+  [ "$got" = "$want" ] || { echo "SHA-256 mismatch for $2: expected $want, got $got" >&2; return 1; }
 }
 
 banner
@@ -159,23 +181,46 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 if [ -n "${LUPO_ARCHIVE:-}" ]; then
-  step "copying the local build" 85 cp "$LUPO_ARCHIVE" "$tmp/lupo.tar.gz" # for testing this script
+  step "copying the local build" 88 cp "$LUPO_ARCHIVE" "$tmp/lupo.tar.gz" # for testing this script
 else
-  download "https://github.com/$repo/releases/latest/download/$asset.tar.gz" "$tmp/lupo.tar.gz"
+  base="${LUPO_RELEASE_URL:-https://github.com/$repo/releases/latest/download}"
+  download "$base/$asset.tar.gz" "$tmp/lupo.tar.gz"
+  step "checking download" 88 verify "$base" "$asset.tar.gz" "$tmp/lupo.tar.gz"
 fi
 step "unpacking" 92 tar -xzf "$tmp/lupo.tar.gz" -C "$tmp"
+
+normalize_dir() {
+  d=$1
+  while [ "$d" != / ] && [ "${d%/}" != "$d" ]; do d=${d%/}; done
+  case $d in
+    /*) ;;
+    .) d=$(pwd) ;;
+    *) d="$(pwd)/${d#./}" ;;
+  esac
+  if [ -d "$d" ]; then
+    (CDPATH='' cd -- "$d" && pwd)
+  elif [ -d "$(dirname "$d")" ]; then
+    printf '%s/%s\n' "$(CDPATH='' cd -- "$(dirname "$d")" && pwd)" "$(basename "$d")"
+  else
+    printf '%s\n' "$d"
+  fi
+}
 
 # yours <folder> <name>: this user can write the folder and owns any old copy in it
 yours() {
   [ -d "$1" ] || mkdir -p "$1" 2>/dev/null || return 1
   [ -w "$1" ] || return 1
-  [ ! -e "$1/$2" ] || [ -z "$(find "$1/$2" ! -user "$(id -u)" 2>/dev/null | head -n 1)" ]
+  [ -e "$1/$2" ] || [ -L "$1/$2" ] || return 0
+  : >"$tmp/find.err"
+  bad=$(find "$1/$2" ! -user "$(id -u)" 2>"$tmp/find.err" | head -n 1)
+  [ -z "$bad" ] && [ ! -s "$tmp/find.err" ]
 }
 
 # ask_password <what>: pause the bar, let the user type their password, then carry on.
 # Fails if they can't or won't (no sudo, wrong password three times, Ctrl+C at the prompt).
 root=''
 ask_password() {
+  [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || return 1
   command -v sudo >/dev/null 2>&1 && (: </dev/tty) 2>/dev/null || return 1
   [ "$fancy" = 0 ] || printf '\r\033[K\033[?25h'
   printf '  %s%s needs your password%s\n' "$bold" "$1" "$reset"
@@ -188,55 +233,123 @@ ask_password() {
   return 1
 }
 
+stop_running() {
+  for target_bin in "$@"; do
+    [ -n "$target_bin" ] || continue
+    if [ "$(uname -s)" = Darwin ]; then
+      ps_out=$(ps -axww -o pid=,args= 2>/dev/null || true)
+    else
+      ps_out=$(ps -eo pid=,args= 2>/dev/null || true)
+    fi
+    pids=$(printf '%s\n' "$ps_out" | TARGET_BIN="$target_bin" SELF="$$" awk '
+      BEGIN { t = ENVIRON["TARGET_BIN"]; l = length(t); self = ENVIRON["SELF"] + 0 }
+      {
+        pid = $1 + 0
+        if (pid <= 0 || pid == self) next
+        sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+        rest = $0
+        if (rest ~ /^(\/[^[:space:]]*\/)?(ba|da)?sh[[:space:]]+/) sub(/^(\/[^[:space:]]*\/)?(ba|da)?sh[[:space:]]+/, "", rest)
+        if (rest == t || substr(rest, 1, l + 1) == t " ") print pid
+      }
+    ')
+    [ -n "$pids" ] || continue
+    kill $pids 2>/dev/null || { [ -n "$root" ] && $root kill $pids 2>/dev/null; } || true
+    i=0
+    while [ "$i" -lt 25 ]; do
+      alive=0
+      for p in $pids; do kill -0 "$p" 2>/dev/null && alive=1; done
+      [ "$alive" = 1 ] || break
+      sleep 0.2
+      i=$((i + 1))
+    done
+    [ "$alive" = 0 ] || kill -9 $pids 2>/dev/null || { [ -n "$root" ] && $root kill -9 $pids 2>/dev/null; } || true
+  done
+}
+
 install_mac() {
+  [ -d "$tmp/Lupo.app" ] || { echo "archive missing Lupo.app" >&2; return 1; }
   $root mkdir -p "$dest"
-  # Close a running copy so the new one is what opens
-  pkill -f "$dest/Lupo.app/Contents/MacOS/lupo" 2>/dev/null || true
-  $root rm -rf "$dest/Lupo.app"
-  $root mv "$tmp/Lupo.app" "$dest/Lupo.app"
+  work="$dest/.lupo-update"
+  $root rm -rf "$work"
+  $root mkdir -p "$work"
+  $root mv "$tmp/Lupo.app" "$work/Lupo.app"
   # Owned by this user even when installed with the password, so Lupo can update itself
-  [ -z "$root" ] || $root chown -R "$(id -u):$(id -g)" "$dest/Lupo.app"
+  [ -z "$root" ] || $root chown -R "$(id -u):$(id -g)" "$work/Lupo.app"
   # Lupo isn't notarized: clear every extended attribute (the "downloaded from the internet"
   # flag included) so macOS opens it without the Privacy & Security detour, then sign it again
-  # on this Mac (codesign refuses a bundle that still has attributes). The download itself was
-  # checked over HTTPS. No sudo: $dest is a folder this user can write to.
-  xattr -cr "$dest/Lupo.app" 2>/dev/null || true
-  codesign --force --deep --sign - "$dest/Lupo.app" 2>/dev/null || true
+  # on this Mac (codesign refuses a bundle that still has attributes).
+  xattr -cr "$work/Lupo.app" 2>/dev/null || true
+  if ! codesign --force --deep --sign - "$work/Lupo.app"; then
+    $root rm -rf "$work" 2>/dev/null || true
+    return 1
+  fi
+  # Close a running copy so the new one is what opens
+  phys_dest=$(CDPATH='' cd -- "$dest" && pwd -P)
+  if [ "$phys_dest" != "$dest" ]; then
+    stop_running "$dest/Lupo.app/Contents/MacOS/lupo" "$phys_dest/Lupo.app/Contents/MacOS/lupo"
+  else
+    stop_running "$dest/Lupo.app/Contents/MacOS/lupo"
+  fi
+  if [ -e "$dest/Lupo.app" ] || [ -L "$dest/Lupo.app" ]; then
+    $root mv "$dest/Lupo.app" "$work/old.app"
+  fi
+  if ! $root mv "$work/Lupo.app" "$dest/Lupo.app"; then
+    [ ! -e "$work/old.app" ] && [ ! -L "$work/old.app" ] || $root mv "$work/old.app" "$dest/Lupo.app" 2>/dev/null || true
+    $root rm -rf "$work" 2>/dev/null || true
+    return 1
+  fi
+  $root rm -rf "$work"
 }
 
 install_linux() {
+  [ -f "$tmp/lupo" ] || { echo "archive missing lupo binary" >&2; return 1; }
   $root mkdir -p "$dest"
-  $root install -m 755 "$tmp/lupo" "$dest/lupo"
+  phys_dest=$(CDPATH='' cd -- "$dest" && pwd -P)
+  if [ "$phys_dest" != "$dest" ]; then
+    stop_running "$dest/lupo" "$phys_dest/lupo"
+  else
+    stop_running "$dest/lupo"
+  fi
+  $root install -m 755 "$tmp/lupo" "$dest/.lupo-update"
+  $root mv -f "$dest/.lupo-update" "$dest/lupo"
   data="${XDG_DATA_HOME:-$HOME/.local/share}"
   mkdir -p "$data/icons/hicolor/256x256/apps" "$data/applications"
   cp "$tmp/icon-256.png" "$data/icons/hicolor/256x256/apps/lupo.png"
+  escaped=$(printf '%s' "$dest/lupo" | sed 's/\\/\\\\/g; s/"/\\"/g')
   cat >"$data/applications/lupo.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Lupo
 Comment=Download videos and audio
-Exec=$dest/lupo
+Exec="$escaped"
 Icon=lupo
 Terminal=false
 Categories=AudioVideo;Network;
 EOF
 }
 
+should_open=1
+case "${LUPO_NO_OPEN:-}" in '' | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo]) ;; *) should_open=0 ;; esac
+
 opened=0
 if [ "$(uname -s)" = Darwin ]; then
   # /Applications needs no password for most accounts; fall back to the user's own folder
-  dest="${LUPO_DIR:-/Applications}"
+  dest=$(normalize_dir "${LUPO_DIR:-/Applications}")
+  [ ! -e "$dest" ] && [ ! -L "$dest" ] || [ -d "$dest" ] || die "can't write to $dest"
   if ! yours "$dest" Lupo.app && ! ask_password "installing into $dest"; then
     # No password: the user's own Applications folder works just as well
     [ -z "${LUPO_DIR:-}" ] || die "can't write to $dest"
-    dest="$HOME/Applications"
+    dest=$(normalize_dir "$HOME/Applications")
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] || [ -d "$dest" ] || die "can't write to $dest"
+    yours "$dest" Lupo.app || ask_password "installing into $dest" || die "can't write to $dest"
   fi
   step "installing" 97 install_mac
   launch="open \"$dest/Lupo.app\""
   say "opening Lupo"
-  if [ -z "${LUPO_NO_OPEN:-}" ] && open "$dest/Lupo.app" 2>/dev/null; then opened=1; fi
+  if [ "$should_open" = 1 ] && open "$dest/Lupo.app" 2>/dev/null; then opened=1; fi
 else
-  dest="${LUPO_DIR:-$HOME/.local/bin}"
+  dest=$(normalize_dir "${LUPO_DIR:-$HOME/.local/bin}")
+  [ ! -e "$dest" ] && [ ! -L "$dest" ] || [ -d "$dest" ] || die "can't write to $dest"
   if ! yours "$dest" lupo && ! ask_password "installing into $dest"; then
     die "can't write to $dest"
   fi
@@ -244,7 +357,7 @@ else
   launch="$dest/lupo"
   say "opening Lupo"
   # Only with a desktop session (not over plain SSH)
-  if [ -z "${LUPO_NO_OPEN:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  if [ "$should_open" = 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     nohup "$dest/lupo" >/dev/null 2>&1 </dev/null &
     opened=1
   fi

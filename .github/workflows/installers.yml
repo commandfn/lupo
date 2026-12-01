@@ -16,6 +16,24 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Edge cases (spaces, regex chars, trailing slash, running copy)
+        run: |
+          custom="$RUNNER_TEMP/My Apps (1)+[x]"
+          LUPO_DIR="$custom/" LUPO_NO_OPEN=1 sh install.sh
+          if [ "$(uname -s)" = Darwin ]; then bin="$custom/Lupo.app/Contents/MacOS/lupo"; else
+            bin="$custom/lupo"
+            grep -Fq "Exec=\"$custom/lupo\"" "$HOME/.local/share/applications/lupo.desktop"
+          fi
+          test -x "$bin"
+          # Simulate a running copy in that path and reinstall over it
+          cp "$bin" "$RUNNER_TEMP/real-bin"
+          printf '#!/bin/sh\nsleep 30\n' >"$bin" && chmod +x "$bin"
+          "$bin" & pid=$!
+          sleep 1
+          LUPO_DIR="$custom/" LUPO_NO_OPEN=1 sh install.sh
+          ! kill -0 "$pid" 2>/dev/null
+          test ! -e "$custom/.lupo-update"
+          rm -rf "$custom" "$RUNNER_TEMP/real-bin"
       - name: Install
         run: LUPO_NO_OPEN=1 sh install.sh
       - name: What a used copy leaves (dependencies, settings, thumbnails)
@@ -42,6 +60,17 @@ jobs:
         shell: powershell # Windows PowerShell 5.1, what "irm | iex" users have
     steps:
       - uses: actions/checkout@v4
+      - name: Edge cases (spaces, brackets, trailing slash)
+        run: |
+          $custom = Join-Path $env:RUNNER_TEMP 'My Apps (1)+[x]'
+          $env:LUPO_DIR = "$custom\"
+          $env:LUPO_NO_OPEN = '1'
+          ./install.ps1
+          if (-not [IO.File]::Exists((Join-Path $custom 'lupo.exe'))) { throw 'missing lupo.exe in bracket path' }
+          if ([IO.Directory]::Exists((Join-Path $custom '.lupo-update'))) { throw '.lupo-update left behind' }
+          ./install.ps1
+          Remove-Item -LiteralPath $custom -Recurse -Force
+          Remove-Item Env:LUPO_DIR
       - name: Install with the one command
         run: $env:LUPO_NO_OPEN = 1; ./install.ps1
       - name: Install with the setup too, then start Lupo so it makes its folders
