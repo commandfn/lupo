@@ -100,6 +100,7 @@ gone() {
 # stage <n> <label> <function>: a spinner while it runs, then ✓ and what it did
 total_stages=4
 messy='' # set when something failed or stayed, so the list stays on screen
+found='' # set when there was anything of Lupo to remove
 stage() {
   : >"$tmp/removed"
   : >"$tmp/kept"
@@ -119,6 +120,7 @@ stage() {
   count=$(wc -l <"$tmp/removed" | tr -d ' ')
   kept=$(wc -l <"$tmp/kept" | tr -d ' ')
   [ "$kept" = 0 ] || messy=1
+  [ "$count" = 0 ] && [ "$kept" = 0 ] || found=1
   if [ -s "$tmp/note" ]; then
     status=$(cat "$tmp/note")
   elif [ "$count" -gt 0 ] || [ "$kept" -gt 0 ]; then
@@ -264,6 +266,12 @@ stage 3 "removing dependencies and settings" remove_data
 stage 4 "clearing installers, caches, shortcuts and system records" remove_traces
 
 freed=$(awk '{ s += $1 } END { if (s < 1024) printf "%d KB", s; else printf "%.1f MB", s / 1024 }' "$tmp/kb")
+# Nothing of Lupo anywhere: no goodbye for something that wasn't there
+if [ -z "$found$messy" ]; then
+  [ "$fancy" = 0 ] || printf '\033[2J\033[H'
+  printf '\n  %sLupo isn'"'"'t installed.%s %sNothing to remove.%s\n\n' "$bold" "$reset" "$dim" "$reset"
+  exit 0
+fi
 # A clean screen for the dog, unless there is something to read in the list
 [ "$fancy" = 0 ] || [ -n "$messy" ] || { sleep 2; printf '\033[2J\033[H'; }
 dog

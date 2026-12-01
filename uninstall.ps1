@@ -20,7 +20,7 @@
     Write-Host ''
 
     $appId = '{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1' # the Windows setup's id (packaging/windows.iss)
-    $ui = @{ removed = @(); note = ''; bytes = [long]0; messy = $false }
+    $ui = @{ removed = @(); note = ''; bytes = [long]0; messy = $false; found = $false }
 
     # Gone <paths>: delete what exists, adding its size and name to the stage's tally
     function Gone([string[]]$paths) {
@@ -70,6 +70,7 @@
         try { & $work } catch { $ok = $false; $ui.note = $_.Exception.Message }
         # Something failed or stayed: keep the list on screen at the end
         if (-not $ok -or $ui.note -like 'kept *') { $ui.messy = $true }
+        if ($ui.removed.Count) { $ui.found = $true }
         $status = if ($ui.note) { $ui.note } elseif ($ui.removed.Count) { "removed $($ui.removed.Count)" } else { 'nothing there' }
         Write-Host "`r  " -NoNewline
         if ($ok) { Write-Host ([char]0x2713) -NoNewline -ForegroundColor Green } else { Write-Host 'x' -NoNewline -ForegroundColor Red }
@@ -147,6 +148,16 @@
             Forget (Join-Path $key.PSPath 'Count') '\\yhcb\.rkr$|\\Yhcb\.yax$|yhcb-jvaqbjf'
         }
         if (Test-Path 'HKCU:\Software\Lupo') { Remove-Item 'HKCU:\Software\Lupo' -Recurse -Force; $ui.removed += 'registry: HKCU\Software\Lupo' }
+    }
+
+    # Nothing of Lupo anywhere: no goodbye for something that wasn't there
+    if (-not $ui.found -and -not $ui.messy) {
+        try { Clear-Host } catch {}
+        Write-Host ''
+        Write-Host "  Lupo isn't installed. " -NoNewline
+        Write-Host 'Nothing to remove.' -ForegroundColor DarkGray
+        Write-Host ''
+        return
     }
 
     $freed = if ($ui.bytes -lt 1MB) { '{0:N0} KB' -f ($ui.bytes / 1KB) } else { '{0:N1} MB' -f ($ui.bytes / 1MB) }
