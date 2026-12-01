@@ -224,21 +224,16 @@
     .app-command .icon-done, .app-command .copied .icon-copy { display: none; }
     .app-command .copied .icon-done { display: block; }
 
-    /* Captures of the app, one per theme in static/showcase/. Until a file exists the frame shows its name. */
+    /* Captures of the app, one per theme, in static/showcase/ */
     .shot {
       position: relative;
-      display: grid;
-      place-items: center;
       aspect-ratio: 16 / 10;
       overflow: hidden;
       background: var(--track);
       border: 1px solid var(--card-border);
       border-radius: 10px;
-      color: var(--fg-faint);
-      font-size: 0.68rem;
     }
     .shot img, .shot video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    .shot video:not(.ready) { visibility: hidden; }
     :root[data-theme="light"] .shot .dark, :root[data-theme="dark"] .shot .light { display: none; }
     /* Video left, install right; the close button sits over the text column */
     .app-top .app-command code { scrollbar-width: none; } /* cut off in the narrow column; the copy button takes all of it */
@@ -1583,7 +1578,6 @@
     </button>
     <div class="app-top">
       <div class="shot hero">
-        flow-dark.mp4 · flow-light.mp4
         <video id="appVideo" muted loop playsinline preload="none" aria-label="Lupo pasting three links and downloading them"></video>
       </div>
       <div>
@@ -1603,22 +1597,22 @@
     </div>
     <div class="app-features">
       <div>
-        <div class="shot">paste-{dark,light}.png<img class="dark" src="/static/showcase/paste-dark.png" alt="" loading="lazy" onerror="this.remove()"><img class="light" src="/static/showcase/paste-light.png" alt="" loading="lazy" onerror="this.remove()"></div>
+        <div class="shot"><img class="dark" src="/static/showcase/paste-dark.png" alt="Lupo's list with five videos downloading" loading="lazy"><img class="light" src="/static/showcase/paste-light.png" alt="Lupo's list with five videos downloading" loading="lazy"></div>
         <h3>paste ten links at once</h3>
         <p>copy a whole list from a chat or a note, press cmd+v (ctrl+v on windows), and every link starts downloading.</p>
       </div>
       <div>
-        <div class="shot">formats-{dark,light}.png<img class="dark" src="/static/showcase/formats-dark.png" alt="" loading="lazy" onerror="this.remove()"><img class="light" src="/static/showcase/formats-light.png" alt="" loading="lazy" onerror="this.remove()"></div>
+        <div class="shot"><img class="dark" src="/static/showcase/formats-dark.png" alt="The audio format menu: mp3, m4a, opus, ogg, flac, alac, wav, aiff, wavpack, original" loading="lazy"><img class="light" src="/static/showcase/formats-light.png" alt="The audio format menu: mp3, m4a, opus, ogg, flac, alac, wav, aiff, wavpack, original" loading="lazy"></div>
         <h3>lossless audio</h3>
         <p>flac, alac, wavpack and aiff, with the title and artist kept. mp3, m4a, opus and ogg too.</p>
       </div>
       <div>
-        <div class="shot">status-{dark,light}.png<img class="dark" src="/static/showcase/status-dark.png" alt="" loading="lazy" onerror="this.remove()"><img class="light" src="/static/showcase/status-light.png" alt="" loading="lazy" onerror="this.remove()"></div>
+        <div class="shot"><img class="dark" src="/static/showcase/status-dark.png" alt="The status bar: two downloading, speed, time left and a speed graph" loading="lazy"><img class="light" src="/static/showcase/status-light.png" alt="The status bar: two downloading, speed, time left and a speed graph" loading="lazy"></div>
         <h3>see every download</h3>
         <p>speed, time left and the last 30 seconds as a line, under the list. pause and carry on later.</p>
       </div>
       <div>
-        <div class="shot">settings-{dark,light}.png<img class="dark" src="/static/showcase/settings-dark.png" alt="" loading="lazy" onerror="this.remove()"><img class="light" src="/static/showcase/settings-light.png" alt="" loading="lazy" onerror="this.remove()"></div>
+        <div class="shot"><img class="dark" src="/static/showcase/settings-dark.png" alt="Settings: mute videos on, sponsor segments set to remove" loading="lazy"><img class="light" src="/static/showcase/settings-light.png" alt="Settings: mute videos on, sponsor segments set to remove" loading="lazy"></div>
         <h3>cut the sponsor parts</h3>
         <p>youtube ads read by the creator are cut out, or kept as chapters you can skip. videos can be saved muted.</p>
       </div>
@@ -2042,8 +2036,6 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
       if (!video.src.endsWith(src)) video.src = src;
       video.play().catch(() => {});
     }
-    // Shown once it plays, so a missing file leaves the frame with its name
-    document.getElementById('appVideo').addEventListener('playing', e => e.target.classList.add('ready'));
     appDialog.addEventListener('close', () => document.getElementById('appVideo').pause());
 
     async function copyAppCommand() {
