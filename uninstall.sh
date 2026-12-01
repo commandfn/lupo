@@ -48,17 +48,19 @@ dog() {
     printf '  %s%s%s\n' "$bold" "$line" "$reset"
     [ "$fancy" = 0 ] || sleep 0.03
   done <<'DOG'
-        ╭────────────────────────────────╮
-        │  goodbye! sorry to see you go  │
-        ╰────────────┬───────────────────╯
-                     │
-              /\___________/\
-             /  \         /  \
-            / /\ \_______/ /\ \
-              |   -     -   |
-              |      ▼      |
-               \    \_/    /
-           ____(")_______(")____
+╭────────────────────────────────╮
+│  goodbye! sorry to see you go  │
+╰───────┬────────────────────────╯
+        │
+        __
+     __/o \_
+     \____  \
+         /   \
+   __   //\   \
+__/o \-//--\   \_/
+\____  ___  \  |
+     ||   \ |\ |
+    _||   _||_||
 DOG
 }
 
@@ -97,6 +99,7 @@ gone() {
 
 # stage <n> <label> <function>: a spinner while it runs, then ✓ and what it did
 total_stages=4
+messy='' # set when something failed or stayed, so the list stays on screen
 stage() {
   : >"$tmp/removed"
   : >"$tmp/kept"
@@ -111,10 +114,11 @@ stage() {
     printf '\r  %s%s%s %s\033[K' "$accent" "$spin" "$reset" "$label"
     sleep 0.08
   done
-  if wait "$job"; then mark="${green}✓${reset}"; else mark="${red}✗${reset}"; fi
+  if wait "$job"; then mark="${green}✓${reset}"; else mark="${red}✗${reset}" messy=1; fi
   job=''
   count=$(wc -l <"$tmp/removed" | tr -d ' ')
   kept=$(wc -l <"$tmp/kept" | tr -d ' ')
+  [ "$kept" = 0 ] || messy=1
   if [ -s "$tmp/note" ]; then
     status=$(cat "$tmp/note")
   elif [ "$count" -gt 0 ] || [ "$kept" -gt 0 ]; then
@@ -260,5 +264,7 @@ stage 3 "removing dependencies and settings" remove_data
 stage 4 "clearing installers, caches, shortcuts and system records" remove_traces
 
 freed=$(awk '{ s += $1 } END { if (s < 1024) printf "%d KB", s; else printf "%.1f MB", s / 1024 }' "$tmp/kb")
+# A clean screen for the dog, unless there is something to read in the list
+[ "$fancy" = 0 ] || [ -n "$messy" ] || { sleep 2; printf '\033[2J\033[H'; }
 dog
 printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n\n' "$bold" "$reset" "$dim" "$freed" "$reset"

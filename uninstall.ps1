@@ -20,7 +20,7 @@
     Write-Host ''
 
     $appId = '{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}_is1' # the Windows setup's id (packaging/windows.iss)
-    $ui = @{ removed = @(); note = ''; bytes = [long]0 }
+    $ui = @{ removed = @(); note = ''; bytes = [long]0; messy = $false }
 
     # Gone <paths>: delete what exists, adding its size and name to the stage's tally
     function Gone([string[]]$paths) {
@@ -68,6 +68,8 @@
         Write-Host "  ... $text" -NoNewline -ForegroundColor DarkGray
         $ok = $true
         try { & $work } catch { $ok = $false; $ui.note = $_.Exception.Message }
+        # Something failed or stayed: keep the list on screen at the end
+        if (-not $ok -or $ui.note -like 'kept *') { $ui.messy = $true }
         $status = if ($ui.note) { $ui.note } elseif ($ui.removed.Count) { "removed $($ui.removed.Count)" } else { 'nothing there' }
         Write-Host "`r  " -NoNewline
         if ($ok) { Write-Host ([char]0x2713) -NoNewline -ForegroundColor Green } else { Write-Host 'x' -NoNewline -ForegroundColor Red }
@@ -149,18 +151,26 @@
 
     $freed = if ($ui.bytes -lt 1MB) { '{0:N0} KB' -f ($ui.bytes / 1KB) } else { '{0:N1} MB' -f ($ui.bytes / 1MB) }
     Write-Host ''
+    # A clean screen for the dog, unless there is something to read in the list
+    if (-not $ui.messy) {
+        Start-Sleep 2
+        try { Clear-Host } catch {}
+        Write-Host ''
+    }
     @'
-        ╭────────────────────────────────╮
-        │  goodbye! sorry to see you go  │
-        ╰────────────┬───────────────────╯
-                     │
-              /\___________/\
-             /  \         /  \
-            / /\ \_______/ /\ \
-              |   -     -   |
-              |      v      |
-               \    \_/    /
-           ____(")_______(")____
+╭────────────────────────────────╮
+│  goodbye! sorry to see you go  │
+╰───────┬────────────────────────╯
+        │
+        __
+     __/o \_
+     \____  \
+         /   \
+   __   //\   \
+__/o \-//--\   \_/
+\____  ___  \  |
+     ||   \ |\ |
+    _||   _||_||
 '@ -split "`r?`n" | ForEach-Object { Write-Host "  $_"; Start-Sleep -Milliseconds 30 }
     Write-Host ''
     Write-Host '  Lupo is gone. ' -NoNewline
