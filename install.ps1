@@ -35,7 +35,7 @@
     Write-Host ''
     if ($fancy) {
         try { [Console]::CursorVisible = $false } catch {}
-        Start-Sleep -Milliseconds 700
+        Start-Sleep -Milliseconds 1100
         try { Clear-Host } catch {}
         Write-Host ''
     }
@@ -68,16 +68,17 @@
             default { $t0 = '  _ '; $t1 = '  |/                ____'; $legs = '  | |             ||   ' }
         }
         $heading = switch -Wildcard ($state) {
-            'finding*'     { 'FINDING RELEASE' }
+            'finding*'     { 'LOOKING FOR LUPO' }
+            'looking*'     { 'LOOKING FOR LUPO' }
             'downloading*' { 'DOWNLOADING' }
             'copying*'     { 'DOWNLOADING' }
-            'checking*'    { 'VERIFYING' }
+            'checking*'    { 'CHECKING FILES' }
             'unpacking*'   { 'UNPACKING' }
             'installing*'  { 'INSTALLING' }
             'adding*'      { 'ADDING SHORTCUT' }
-            'opening*'     { 'LAUNCHING' }
+            'opening*'     { 'OPENING LUPO' }
             'ready'        { 'READY' }
-            default        { 'PREPARING' }
+            default        { 'GETTING READY' }
         }
         if ($ui.drawn) {
             try { [Console]::SetCursorPosition(0, [Math]::Max(0, [Console]::CursorTop - 9)) } catch {}
@@ -143,7 +144,7 @@
             Fill 88 $state
         } else {
             $base = if ($env:LUPO_RELEASE_URL) { $env:LUPO_RELEASE_URL } else { "https://github.com/$repo/releases/latest/download" }
-            $state = 'finding the newest Lupo'
+            $state = 'looking for the newest Lupo'
             Draw $state
             $response = [Net.HttpWebRequest]::Create("$base/$file").GetResponse()
             Fill 5 $state
@@ -179,7 +180,7 @@
             Fill 84 $state
 
             $ui.detail = ''
-            $state = 'checking download'
+            $state = 'checking files'
             Draw $state
             $wc = New-Object Net.WebClient
             try { $sums = $wc.DownloadString("$base/SHA256SUMS") } finally { $wc.Dispose() }

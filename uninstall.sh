@@ -18,7 +18,11 @@ fi
 tmp=$(mktemp -d)
 job=''
 cleanup() {
-  [ -z "$job" ] || kill "$job" 2>/dev/null || true
+  if [ -n "$job" ]; then
+    pkill -P "$job" 2>/dev/null || true
+    kill "$job" 2>/dev/null || true
+    wait "$job" 2>/dev/null || true
+  fi
   [ "$fancy" = 0 ] || printf '\033[?25h' # show the cursor again
   rm -rf "$tmp"
 }
@@ -38,7 +42,7 @@ banner() {
 ╰─╴╰─╯╵  ╰─╯   ╰─╯╵ ╵╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
 ART
   printf '\n  %suninstaller by Nam Nguyen%s\n\n' "$dim" "$reset"
-  [ "$fancy" = 0 ] || printf '\033[?25l' # hide the cursor while animating
+  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[H\n'; }
 }
 
 # Shown at the end, eyes closed, saying goodbye
@@ -74,8 +78,12 @@ removable() {
 root=''
 ask_password() {
   [ -z "$root" ] || return 0
+  [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || return 1
   command -v sudo >/dev/null 2>&1 && (: </dev/tty) 2>/dev/null || return 1
-  [ "$fancy" = 0 ] || printf '\033[?25h'
+  if [ "$fancy" = 1 ]; then
+    clear_walk
+    printf '\033[?25h'
+  fi
   printf '  %s%s needs your password%s\n' "$bold" "$1" "$reset"
   ok=1
   sudo -v </dev/tty || ok=0
@@ -97,7 +105,65 @@ gone() {
   done
 }
 
-# stage <n> <label> <function>: a spinner while it runs, then ✓ and what it did
+# Walking dog + 40-column bar shown below the completed stages list
+pct=0 frame=0 walk_acc=0 drawn=0
+ground='--_-__-____----_-___-____'
+advance() {
+  walk_acc=$((walk_acc + $1))
+  while [ "$walk_acc" -ge 4 ]; do
+    walk_acc=$((walk_acc - 4))
+    frame=$(((frame + 1) % 4))
+    c=${ground%?}; ground="${ground#"$c"}${c}"
+    c=${ground%?}; ground="${ground#"$c"}${c}"
+  done
+}
+
+draw() {
+  [ "$fancy" = 1 ] || return 0
+  case $frame in
+    0) t0='                            _   '; t1='        ____                \\  '; legs='          /   \           \  /  ' ;;
+    1) t0='                             _  '; t1='        ____                \|  '; legs='           | |             ||   ' ;;
+    2) t0='                            _   '; t1='        ____                \\  '; legs='          \  /            /   \ ' ;;
+    *) t0='                             _  '; t1='        ____                \|  '; legs='            ||             | |  ' ;;
+  esac
+  filled=$((pct * 32 / 100)) i=0 done_part='' todo_part=''
+  while [ "$i" -lt 32 ]; do
+    if [ "$i" -lt "$filled" ]; then done_part="${done_part}█"; else todo_part="${todo_part}░"; fi
+    i=$((i + 1))
+  done
+  if [ "$drawn" = 0 ]; then printf '\n'; else printf '\r\033[9A'; fi
+  drawn=1
+  printf '  %s%s%s\033[K\n' "$bold" "$t0" "$reset"
+  printf '  %s%s%s\033[K\n' "$bold" "$t1" "$reset"
+  printf '  %s  o____/e ) )________________\\\\%s\033[K\n' "$bold" "$reset"
+  printf '  %s   \\____                       )%s\033[K\n' "$bold" "$reset"
+  printf '  %s          \\___________________/%s\033[K\n' "$bold" "$reset"
+  printf '  %s%s%s\033[K\n' "$bold" "$legs" "$reset"
+  printf '  %s  %s%s\033[K\n' "$dim" "$ground" "$reset"
+  printf '\033[K\n'
+  printf '  %s>%s %s%-16s%s%s%20s%s\033[K\n' "$bold" "$reset" "$accent" "$1" "$reset" "$dim" "$2" "$reset"
+  printf '  %s%s%s%s%s%s  %3d%%\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct"
+}
+
+clear_walk() {
+  [ "$fancy" = 1 ] && [ "$drawn" = 1 ] || return 0
+  printf '\r\033[9A\033[J'
+  drawn=0
+}
+
+fill() {
+  while [ "$fancy" = 1 ] && [ "$pct" -lt "$1" ]; do
+    pct=$((pct + 2))
+    [ "$pct" -le "$1" ] || pct=$1
+    advance 1
+    draw "$2" "$3"
+    sleep 0.015
+  done
+  pct=$1
+  draw "$2" "$3"
+}
+
+# stage <n> <label> <function>: animate the walking dog below, then print what was removed above
 total_stages=4
 messy='' # set when something failed or stayed, so the list stays on screen
 found='' # set when there was anything of Lupo to remove
@@ -106,13 +172,19 @@ stage() {
   : >"$tmp/kept"
   : >"$tmp/note"
   label="[$1/$total_stages] $2"
+  case $1 in
+    1) heading='CLOSING LUPO' ;;
+    2) heading='REMOVING APP' ;;
+    3) heading='REMOVING DATA' ;;
+    *) heading='CLEANING UP' ;;
+  esac
+  step_tag="$1/$total_stages"
+  draw "$heading" "$step_tag"
   "$3" >"$tmp/log" 2>&1 &
   job=$!
-  tick=0
   while [ "$fancy" = 1 ] && kill -0 "$job" 2>/dev/null; do
-    case $tick in 0) spin='|' ;; 1) spin='/' ;; 2) spin='-' ;; *) spin='\' ;; esac
-    tick=$(((tick + 1) % 4))
-    printf '\r  %s%s%s %s\033[K' "$accent" "$spin" "$reset" "$label"
+    advance 4
+    draw "$heading" "$step_tag"
     sleep 0.08
   done
   if wait "$job"; then mark="${green}✓${reset}"; else mark="${red}✗${reset}" messy=1; fi
@@ -129,9 +201,10 @@ stage() {
   else
     status="nothing there"
   fi
-  [ "$fancy" = 0 ] || printf '\r\033[K'
+  clear_walk
   printf '  %s %s  %s%s%s\n' "$mark" "$label" "$dim" "$status" "$reset"
   { sed 's/^/      /' "$tmp/removed"; sed 's/^/      kept /' "$tmp/kept"; } | sed "s|$HOME|~|" | while IFS= read -r line; do printf '%s%s%s\n' "$dim" "$line" "$reset"; done
+  fill $((25 * $1)) "$heading" "$step_tag"
 }
 
 os=$(uname -s)
@@ -272,7 +345,20 @@ if [ -z "$found$messy" ]; then
   printf '\n  %sLupo isn'"'"'t installed.%s %sNothing to remove.%s\n\n' "$bold" "$reset" "$dim" "$reset"
   exit 0
 fi
-# A clean screen for the dog, unless there is something to read in the list
-[ "$fancy" = 0 ] || [ -n "$messy" ] || { sleep 2; printf '\033[2J\033[H'; }
+# Hold the completed list briefly with the dog at 100%, then clear to the goodbye dog
+if [ "$fancy" = 1 ]; then
+  if [ -z "$messy" ]; then
+    j=0
+    while [ "$j" -lt 12 ]; do
+      advance 4
+      draw 'DONE' '4/4'
+      sleep 0.1
+      j=$((j + 1))
+    done
+    printf '\033[2J\033[H'
+  else
+    clear_walk
+  fi
+fi
 dog
 printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n\n' "$bold" "$reset" "$dim" "$freed" "$reset"

@@ -46,7 +46,7 @@ banner() {
 ╰─╴╰─╯╵  ╰─╯   ╵╵ ╵╰─╯ ╵ ╵ ╵╰─╴╰─╴╰─╴╵╰╴
 ART
   printf '\n  %sbootstrapper by Nam Nguyen%s\n\n' "$dim" "$reset"
-  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 0.7; printf '\033[2J\033[H\n'; }
+  [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[H\n'; }
 }
 
 # Shown once everything is installed, as Lupo starts
@@ -90,14 +90,14 @@ draw() {
     *) t0='  _ '; t1='  |/                ____'; legs='  | |             ||   ' ;;
   esac
   case $state in
-    finding*) heading='FINDING RELEASE' ;;
+    finding* | looking*) heading='LOOKING FOR LUPO' ;;
     downloading* | copying*) heading='DOWNLOADING' ;;
-    checking*) heading='VERIFYING' ;;
+    checking*) heading='CHECKING FILES' ;;
     unpacking*) heading='UNPACKING' ;;
     installing*) heading='INSTALLING' ;;
-    opening*) heading='LAUNCHING' ;;
+    opening*) heading='OPENING LUPO' ;;
     ready) heading='READY' ;;
-    *) heading='PREPARING' ;;
+    *) heading='GETTING READY' ;;
   esac
   filled=$((pct * 32 / 100)) i=0 done_part='' todo_part=''
   while [ "$i" -lt 32 ]; do
@@ -166,7 +166,7 @@ step() {
 
 # download <url> <file>: the bar follows the size of the file so far (5% to 85%)
 download() {
-  say "finding the newest Lupo"
+  say "looking for the newest Lupo"
   total=0
   if [ "$fancy" = 1 ]; then
     total=$(curl -fsSIL "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
@@ -224,7 +224,7 @@ if [ -n "${LUPO_ARCHIVE:-}" ]; then
 else
   base="${LUPO_RELEASE_URL:-https://github.com/$repo/releases/latest/download}"
   download "$base/$asset.tar.gz" "$tmp/lupo.tar.gz"
-  step "checking download" 88 verify "$base" "$asset.tar.gz" "$tmp/lupo.tar.gz"
+  step "checking files" 88 verify "$base" "$asset.tar.gz" "$tmp/lupo.tar.gz"
 fi
 step "unpacking" 92 tar -xzf "$tmp/lupo.tar.gz" -C "$tmp"
 
