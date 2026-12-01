@@ -2013,11 +2013,11 @@ original keeps the audio exactly as the site sent it, with no re-encoding.</p>
     }
 
     const appDialog = document.getElementById('appDialog');
-    const UNIX_COMMAND = ['paste into terminal:', 'curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/install.sh | sh'];
+    const UNIX_COMMAND = ['paste into terminal:', 'curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/launcher.sh | sh'];
     const APP_COMMANDS = {
       mac: UNIX_COMMAND,
       linux: UNIX_COMMAND,
-      windows: ['paste into powershell:', 'irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex'],
+      windows: ['paste into powershell:', 'irm https://raw.githubusercontent.com/commandfn/lupo/main/launcher.ps1 | iex'],
     };
 
     function showAppCommand(os) {

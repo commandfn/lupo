@@ -33,28 +33,16 @@ The first start takes a minute while Lupo gets its dependencies. After that, Lup
 Mac and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/launcher.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/commandfn/lupo/main/launcher.ps1 | iex
 ```
 
-Running it again installs the newest version.
-
-### Uninstall
-
-Removes Lupo and everything it left behind (settings, dependencies, shortcuts, and on Windows its registry entries). Your downloaded videos and music stay.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/uninstall.sh | sh
-```
-
-```powershell
-irm https://raw.githubusercontent.com/commandfn/lupo/main/uninstall.ps1 | iex
-```
+A menu opens: **Install** gets the newest version (or updates yours), **Uninstall** removes Lupo and everything it left behind (settings, dependencies, shortcuts, and on Windows its registry entries). Your downloaded videos and music stay.
 
 ## Run the website yourself
 
