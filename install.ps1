@@ -11,36 +11,103 @@
     $prevProto = [Net.ServicePointManager]::SecurityProtocol
     [Net.ServicePointManager]::SecurityProtocol = $prevProto -bor [Net.SecurityProtocolType]::Tls12
 
+    $fancy = $false
+    try {
+        if (-not [Console]::IsOutputRedirected -and [Console]::WindowWidth -ge 45 -and [Console]::BufferHeight -ge 15) {
+            $null = [Console]::CursorTop
+            $fancy = $true
+        }
+    } catch {}
+
     # Start on a clean screen (some hosts, like a redirected one, can't clear)
-    try { Clear-Host } catch {}
+    if ($fancy) { try { Clear-Host } catch {} }
     Write-Host ''
     @(
         '\u2577  \u2577 \u2577\u256d\u2500\u256e\u256d\u2500\u256e   \u2577\u256d\u256e\u2577\u256d\u2500\u256e\u2576\u252c\u2574\u256d\u2500\u256e\u2577  \u2577  \u256d\u2500\u2574\u256d\u2500\u256e'
         '\u2502  \u2502 \u2502\u251c\u2500\u256f\u2502 \u2502   \u2502\u2502\u2570\u2524\u2570\u2500\u256e \u2502 \u251c\u2500\u2524\u2502  \u2502  \u251c\u2574 \u251c\u252c\u256f'
         '\u2570\u2500\u2574\u2570\u2500\u256f\u2575  \u2570\u2500\u256f   \u2575\u2575 \u2575\u2570\u2500\u256f \u2575 \u2575 \u2575\u2570\u2500\u2574\u2570\u2500\u2574\u2570\u2500\u2574\u2575\u2570\u2574'
-    ) | ForEach-Object { Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow; Start-Sleep -Milliseconds 50 }
+    ) | ForEach-Object {
+        Write-Host "  $([regex]::Unescape($_))" -ForegroundColor DarkYellow
+        if ($fancy) { Start-Sleep -Milliseconds 50 }
+    }
     Write-Host ''
     Write-Host '  bootstrapper by Nam Nguyen' -ForegroundColor DarkGray
     Write-Host ''
+    if ($fancy) { try { [Console]::CursorVisible = $false } catch {} }
 
-    # One bar for the whole install, with what is happening now next to it
-    $ui = @{ pct = 0; tick = 0 }
+    # One bar for the whole install, with the walking dog and stage heading above it
+    $ui = @{ pct = 0; tick = 0; frame = 0; walkAcc = 0; drawn = $false; lastPlain = ''; ground = '--_-__-____----_-___-____' }
+    function Advance([int]$n) {
+        $ui.walkAcc += $n
+        while ($ui.walkAcc -ge 4) {
+            $ui.walkAcc -= 4
+            $ui.frame = ($ui.frame + 1) % 4
+            $ui.ground = $ui.ground.Substring(2) + $ui.ground.Substring(0, 2)
+        }
+    }
     function Draw([string]$state) {
+        if (-not $fancy) {
+            if ($state -and $state -ne $ui.lastPlain) {
+                Write-Host "  $state"
+                $ui.lastPlain = $state
+            }
+            return
+        }
         $ui.tick++
         $spin = if ($ui.pct -ge 100) { '*' } else { '|/-\'[$ui.tick % 4] }
         $filled = [int][Math]::Floor($ui.pct * 32 / 100)
-        $width = try { [Math]::Max(40, [Console]::WindowWidth - 1) } catch { 79 }
+        $width = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
+        $pad = { param([string]$s) if ($s.Length -gt $width) { $s.Substring(0, $width) } else { $s.PadRight($width) } }
+        switch ($ui.frame) {
+            0 { $t0 = '   _'; $t1 = '  //                ____'; $legs = '  \  /           /   \ ' }
+            1 { $t0 = '  _ '; $t1 = '  |/                ____'; $legs = '   ||             | |  ' }
+            2 { $t0 = '   _'; $t1 = '  //                ____'; $legs = ' /   \            \  / ' }
+            default { $t0 = '  _ '; $t1 = '  |/                ____'; $legs = '  | |             ||   ' }
+        }
+        $heading = switch -Wildcard ($state) {
+            'downloading*' { 'DOWNLOADING' }
+            'copying*'     { 'DOWNLOADING' }
+            'checking*'    { 'VERIFYING' }
+            'unpacking*'   { 'UNPACKING' }
+            'installing*'  { 'INSTALLING' }
+            'adding*'      { 'INSTALLING' }
+            'opening*'     { 'LAUNCHING' }
+            'ready'        { 'READY' }
+            default        { 'PREPARING' }
+        }
+        if ($ui.drawn) {
+            try { [Console]::SetCursorPosition(0, [Math]::Max(0, [Console]::CursorTop - 9)) } catch {}
+        }
+        $ui.drawn = $true
+        Write-Host (& $pad "  $t0") -ForegroundColor White
+        Write-Host (& $pad "  $t1") -ForegroundColor White
+        Write-Host (& $pad '   //________________( ( e\____o') -ForegroundColor White
+        Write-Host (& $pad '  (                       ____/') -ForegroundColor White
+        Write-Host (& $pad '   \___________________/') -ForegroundColor White
+        Write-Host (& $pad "  $legs") -ForegroundColor White
+        Write-Host (& $pad "  $($ui.ground)") -ForegroundColor DarkGray
+        Write-Host (& $pad '')
+        Write-Host '  > ' -NoNewline -ForegroundColor White
+        $headPad = [Math]::Max(0, $width - 4)
+        $headText = if ($heading.Length -gt $headPad) { $heading.Substring(0, $headPad) } else { $heading.PadRight($headPad) }
+        Write-Host $headText -ForegroundColor DarkYellow
         $room = [Math]::Min(45, [Math]::Max(0, $width - 34))
         $tail = (' {0,3}%  {1} {2}' -f $ui.pct, $spin, $state)
         $tail = if ($tail.Length -gt $room) { $tail.Substring(0, $room) } else { $tail.PadRight($room) }
-        Write-Host "`r  " -NoNewline
+        Write-Host '  ' -NoNewline
         Write-Host ([string][char]0x2588 * $filled) -NoNewline -ForegroundColor DarkYellow
         Write-Host ([string][char]0x2591 * (32 - $filled)) -NoNewline -ForegroundColor DarkGray
         Write-Host $tail -NoNewline
     }
     function Fill([int]$to, [string]$state) {
+        if (-not $fancy) {
+            $ui.pct = $to
+            Draw $state
+            return
+        }
         while ($ui.pct -lt $to) {
             $ui.pct = [Math]::Min($to, $ui.pct + 2)
+            Advance 1
             Draw $state
             Start-Sleep -Milliseconds 15
         }
@@ -94,6 +161,7 @@
                     $have += $n
                     if ($total -gt 0 -and $clock.ElapsedMilliseconds -ge 100) {
                         $ui.pct = [int](5 + [Math]::Min(1, $have / $total) * 79)
+                        Advance 4
                         Draw ('downloading Lupo  {0:N1} / {1:N1} MB' -f ($have / 1MB), ($total / 1MB))
                         $clock.Restart()
                     }
@@ -183,38 +251,51 @@
             Start-Process $exe -WorkingDirectory $dir
         }
         Fill 100 'ready'
-        Write-Host ''
-        # A clean screen for the dog: hold the finished bar a moment, then clear it and the logo
-        Start-Sleep -Milliseconds 600
-        try { Clear-Host } catch {}
+        # Walk a final moment at 100%, then clear to the resting dog
+        if ($fancy) {
+            for ($j = 0; $j -lt 6; $j++) {
+                Advance 4
+                Draw 'ready'
+                Start-Sleep -Milliseconds 100
+            }
+            try { Clear-Host } catch {}
+        }
         Write-Host ''
         # The dog arrives once everything is installed, as Lupo starts
         @'
-        __
-     __/o \_
-     \____  \
-         /   \
-   __   //\   \
-__/o \-//--\   \_/
-\____  ___  \  |
-     ||   \ |\ |
-    _||   _||_||
-'@ -split "`r?`n" | ForEach-Object { Write-Host "  $_"; Start-Sleep -Milliseconds 30 }
+   _
+  //                ____
+ //________________( ( e\____o
+(                       ____/
+ \___________________/
+  \  /           /   \
+--_-__-____----_-___-____
+'@ -split "`r?`n" | ForEach-Object {
+            Write-Host "  $_"
+            if ($fancy) { Start-Sleep -Milliseconds 30 }
+        }
         Write-Host ''
         if ($noOpen) {
             Write-Host '  Lupo is ready. Find it in the Start menu.'
         } else {
             Write-Host '  Lupo is open. ' -NoNewline
             Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
+            # Close a fresh standalone window (e.g. Win+R -> powershell) so no prompt sits under the dog
+            if ($fancy -and -not $env:TERM_PROGRAM -and -not $MyInvocation.MyCommand.Path -and @(Get-History).Count -eq 0) {
+                Start-Sleep 5
+                exit
+            }
         }
         Write-Host ''
     } catch {
         # No "exit": under "irm | iex" that would close your window
+        if ($ui.drawn) { Write-Host '' }
         Write-Host ''
         Write-Host "  x couldn't finish: $state" -ForegroundColor Red
         Write-Host "    $($_.Exception.Message)" -ForegroundColor Red
         Write-Host ''
     } finally {
+        if ($fancy) { try { [Console]::CursorVisible = $true } catch {} }
         if ($tmp -and [IO.Directory]::Exists($tmp)) {
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         }

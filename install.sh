@@ -56,31 +56,66 @@ dog() {
     printf '  %s%s%s\n' "$bold" "$line" "$reset"
     [ "$fancy" = 0 ] || sleep 0.03
   done <<'DOG'
-        __
-     __/o \_
-     \____  \
-         /   \
-   __   //\   \
-__/o \-//--\   \_/
-\____  ___  \  |
-     ||   \ |\ |
-    _||   _||_||
+   _
+  //                ____
+ //________________( ( e\____o
+(                       ____/
+ \___________________/
+  \  /           /   \
+--_-__-____----_-___-____
 DOG
 }
 
-# One bar for the whole install, with what is happening now next to it
-pct=0 tick=0 state=''
+# One bar for the whole install, with the walking dog and stage heading above it
+pct=0 tick=0 frame=0 walk_acc=0 drawn=0 state=''
+ground='--_-__-____----_-___-____'
+advance() {
+  walk_acc=$((walk_acc + $1))
+  while [ "$walk_acc" -ge 4 ]; do
+    walk_acc=$((walk_acc - 4))
+    frame=$(((frame + 1) % 4))
+    c=${ground#?}; ground="${c}${ground%"$c"}"
+    c=${ground#?}; ground="${c}${ground%"$c"}"
+  done
+}
+
 draw() {
   [ "$fancy" = 1 ] || return 0
   tick=$(((tick + 1) % 4))
   case $tick in 0) spin='|' ;; 1) spin='/' ;; 2) spin='-' ;; *) spin='\' ;; esac
   [ "$pct" -lt 100 ] || spin='✓'
+  case $frame in
+    0) t0='   _'; t1='  //                ____'; legs='  \  /           /   \ ' ;;
+    1) t0='  _ '; t1='  |/                ____'; legs='   ||             | |  ' ;;
+    2) t0='   _'; t1='  //                ____'; legs=' /   \            \  / ' ;;
+    *) t0='  _ '; t1='  |/                ____'; legs='  | |             ||   ' ;;
+  esac
+  case $state in
+    downloading* | copying*) heading='DOWNLOADING' ;;
+    checking*) heading='VERIFYING' ;;
+    unpacking*) heading='UNPACKING' ;;
+    installing* | adding*) heading='INSTALLING' ;;
+    opening*) heading='LAUNCHING' ;;
+    ready) heading='READY' ;;
+    *) heading='PREPARING' ;;
+  esac
   filled=$((pct * 32 / 100)) i=0 done_part='' todo_part=''
   while [ "$i" -lt 32 ]; do
     if [ "$i" -lt "$filled" ]; then done_part="${done_part}█"; else todo_part="${todo_part}░"; fi
     i=$((i + 1))
   done
-  printf '\r  %s%s%s%s%s%s %3d%%  %s %s\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct" "$spin" "$state"
+  [ "$drawn" = 0 ] || printf '\r\033[9A'
+  drawn=1
+  printf '  %s%s%s\033[K\n' "$bold" "$t0" "$reset"
+  printf '  %s%s%s\033[K\n' "$bold" "$t1" "$reset"
+  printf '  %s //________________( ( e\\____o%s\033[K\n' "$bold" "$reset"
+  printf '  %s(                       ____/%s\033[K\n' "$bold" "$reset"
+  printf '  %s \\___________________/%s\033[K\n' "$bold" "$reset"
+  printf '  %s%s%s\033[K\n' "$bold" "$legs" "$reset"
+  printf '  %s%s%s\033[K\n' "$dim" "$ground" "$reset"
+  printf '\033[K\n'
+  printf '  %s>%s %s%s%s\033[K\n' "$bold" "$reset" "$accent" "$heading" "$reset"
+  printf '  %s%s%s%s%s%s %3d%%  %s %s\033[K' "$accent" "$done_part" "$reset" "$dim" "$todo_part" "$reset" "$pct" "$spin" "$state"
 }
 
 # say <state>: plain output gets one line per state
@@ -94,6 +129,7 @@ fill() {
   while [ "$fancy" = 1 ] && [ "$pct" -lt "$1" ]; do
     pct=$((pct + 2))
     [ "$pct" -le "$1" ] || pct=$1
+    advance 1
     draw
     sleep 0.015
   done
@@ -102,7 +138,7 @@ fill() {
 }
 
 die() {
-  [ "$fancy" = 0 ] || printf '\n'
+  [ "$drawn" = 0 ] || printf '\n'
   printf '  %s✗ %s%s\n' "$red" "$1" "$reset" >&2
   [ ! -s "$tmp/log" ] || sed 's/^/    /' "$tmp/log" >&2
   printf '\n' >&2
@@ -117,6 +153,7 @@ step() {
   "$@" >"$tmp/log" 2>&1 &
   job=$!
   while [ "$fancy" = 1 ] && kill -0 "$job" 2>/dev/null; do
+    advance 4
     draw
     sleep 0.08
   done
@@ -144,6 +181,7 @@ download() {
       pct=$((5 + have * 80 / total))
       [ "$pct" -le 85 ] || pct=85
     fi
+    advance 4
     draw
     sleep 0.1
   done
@@ -222,7 +260,11 @@ root=''
 ask_password() {
   [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || return 1
   command -v sudo >/dev/null 2>&1 && (: </dev/tty) 2>/dev/null || return 1
-  [ "$fancy" = 0 ] || printf '\r\033[K\033[?25h'
+  if [ "$fancy" = 1 ]; then
+    [ "$drawn" = 0 ] || printf '\n\n'
+    drawn=0
+    printf '\033[?25h'
+  fi
   printf '  %s%s needs your password%s\n' "$bold" "$1" "$reset"
   if sudo -v </dev/tty; then
     root='sudo -n'
@@ -364,8 +406,17 @@ else
 fi
 state="ready"
 fill 100
-# A clean screen for the dog: hold the finished bar a moment, then clear it and the logo
-[ "$fancy" = 0 ] || { sleep 0.6; printf '\033[2J\033[H'; }
+# Walk a final moment at 100%, then clear to the resting dog
+if [ "$fancy" = 1 ]; then
+  j=0
+  while [ "$j" -lt 6 ]; do
+    advance 4
+    draw
+    sleep 0.1
+    j=$((j + 1))
+  done
+  printf '\033[2J\033[H'
+fi
 dog
 
 if [ "$opened" = 1 ]; then
