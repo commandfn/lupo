@@ -86,6 +86,8 @@ pub fn ffmpeg() -> Command {
 
 pub fn ytdlp() -> Command {
     let mut cmd = command(binary("yt-dlp", YTDLP).or_else(|| on_path("yt-dlp")).unwrap_or("yt-dlp".into()));
+    // Into a pipe, Windows' yt-dlp prints in the ANSI code page: a Vietnamese title isn't UTF-8 there
+    cmd.args(["--encoding", "utf-8"]);
     if let Some(ffmpeg) = binary("ffmpeg", &format!("ffmpeg{EXE}")) {
         cmd.arg("--ffmpeg-location").arg(ffmpeg.parent().unwrap());
     }
@@ -411,6 +413,12 @@ fn find(dir: &Path, file: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ytdlp_prints_utf8() {
+        let args: Vec<_> = ytdlp().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..2], ["--encoding", "utf-8"]);
+    }
 
     #[test]
     fn step_bar_only_moves_forward() {

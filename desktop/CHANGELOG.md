@@ -1,3 +1,7 @@
+## 0.1.6
+
+[\~] Videos with Vietnamese and other non-English titles download on Windows again, instead of failing with "Invalid argument"
+
 ## 0.1.5
 
 [+] Mute videos: Settings → downloads → sound saves videos without their sound track

@@ -275,12 +275,16 @@ pub fn start(args: Vec<String>, format: &'static str, dir: PathBuf, shared: Shar
     let child = handle.clone();
     thread::spawn(move || {
         let stderr = thread::spawn(move || {
-            let mut text = String::new();
-            BufReader::new(err).read_to_string(&mut text).ok();
-            text
+            let mut bytes = Vec::new();
+            BufReader::new(err).read_to_end(&mut bytes).ok();
+            String::from_utf8_lossy(&bytes).into_owned()
         });
         let mut file = None;
-        for line in BufReader::new(out).lines().map_while(Result::ok) {
+        // Lossy, not lines(): a byte that isn't UTF-8 must not stop the reading. That closes the
+        // pipe, and yt-dlp's next print fails the download ("[Errno 22]" on Windows)
+        for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches('\r');
             let mut p = shared.lock().unwrap();
             let num = |v: &str| v.parse::<f64>().ok();
             if let Some(v) = line.strip_prefix("@t ") {
@@ -710,6 +714,25 @@ mod tests {
         let urls: Vec<_> = p.entries.iter().map(|e| (e.url.as_str(), e.title.as_str())).collect();
         assert_eq!(urls, [("https://youtu.be/a", "one"), ("https://youtu.be/b", "https://youtu.be/b")]);
     }
+}
+
+/// Windows' yt-dlp printed in the ANSI code page (cp1252 here): the reader stopped at a Vietnamese
+/// title's first non-UTF-8 byte and closed the pipe, and yt-dlp failed with "[Errno 22] Invalid argument"
+#[cfg(test)]
+#[test]
+#[ignore]
+fn code_page_output() {
+    let dir = std::env::temp_dir().join("lupo-test-vi");
+    let req = Request { url: "https://www.youtube.com/watch?v=vLnCVAzkVRo".into(), audio: false, height: Some(360), format: "mp4", dir: dir.clone(), temp: dir.join(".t"), info_json: None };
+    let mut a = args(&req, &Settings::default());
+    a.splice(0..0, ["--skip-download", "--encoding", "cp1252"].map(String::from));
+    let job = Shared::default();
+    let _child = start(a, req.format, dir, job.clone(), false);
+    while matches!(job.lock().unwrap().state, State::Running) {
+        thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let p = job.lock().unwrap();
+    assert!(p.title.starts_with("Legion") && p.planned.is_some(), "stopped reading at {:?}", p.title);
 }
 
 /// Real network download: `cargo test -- --ignored`
