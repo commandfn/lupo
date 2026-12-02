@@ -321,70 +321,118 @@
                     Start-Sleep -Milliseconds 100
                 }
                 try { Clear-Host } catch {}
-                Write-Host ''
-                Write-Host ''
-                $chaseTop = try { [Console]::CursorTop } catch { 0 }
-                $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
-                $runA = @(
-                    '     __              __'
-                    '  __/o \_         __/o \_'
-                    '  \____  \___/    \____  \___/'
-                    '     //   \  \       //   \  \'
-                    '    _||    \_||     _||    \_||'
-                )
-                $runB = @(
-                    '     __              __'
-                    '  __/o \_         __/o \_'
-                    '  \____  \___     \____  \___'
-                    '      \\  \__\        \\  \__\'
-                    '       \\_||           \\_||'
-                )
-                $idx = 0
-                foreach ($off in 24, 21, 18, 15, 12, 9, 6, 3, 0) {
-                    $idx++
-                    try { [Console]::SetCursorPosition(0, $chaseTop) } catch {}
-                    $padStr = ' ' * $off
-                    $frameLines = if (($idx % 2) -eq 1) { $runA } else { $runB }
-                    foreach ($line in $frameLines) {
-                        $rowText = "  $padStr$line"
-                        if ($rowText.Length -gt $w) { $rowText = $rowText.Substring(0, $w) } else { $rowText = $rowText.PadRight($w) }
-                        Write-Host $rowText -ForegroundColor White
-                    }
-                    Start-Sleep -Milliseconds 70
-                }
-                try { Clear-Host } catch {}
             } else {
                 ClearWalk
             }
         }
         Write-Host ''
-        @(
-            '\u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e'
-            '\u2502  goodbye! sorry to see you go  \u2502'
-            '\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f'
-            '        \u2502'
-        ) | ForEach-Object {
-            Write-Host "  $([regex]::Unescape($_))"
-            if ($fancy) { Start-Sleep -Milliseconds 30 }
+        $vtFrames = @{
+            f0 = @(
+                '          __'
+                '        _/ o\__,'
+                '       /   ____/'
+                '      /   /'
+                '    _-   /\\   __'
+                ' \_/   /---\\-/ o\__'
+                '    \ |=  ___  ____/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
+            in = @(
+                '          __'
+                '        _/ -\__,'
+                '       /   ____/'
+                '      /   /'
+                '     /   /\\   __'
+                '  \_/   /--\\-/ O\__'
+                '    |  /  ___  ____/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
+            out = @(
+                '          __'
+                '        _/ -\__,'
+                '       /   ____/'
+                '      /   /'
+                '    _-   /\\   __'
+                '  _/   /---\\-/ o\__'
+                ' /  \ |=  ___  ____/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
+            wag_up = @(
+                '          __'
+                '        _/ .\__,  Arrrgh'
+                '       /   ____/    _/'
+                '      /   /'
+                '     /   /\\   __'
+                '  \_/   /--\\-/ *\__  Woof.'
+                '    |  /  ___  ____/  _/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
+            wag_dn = @(
+                '          __'
+                '        _/ .\__,  Arrrgh'
+                '       /   ____/    _/'
+                '      /   /'
+                '     /   /\\   __'
+                '   _/   /--\\-/ *\__  Woof.'
+                '  / |  /  ___  ____/  _/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
         }
-        @'
-        __
-     __/o \_
-     \____  \
-         /   \
-   __   //\   \
-__/o \-//--\   \_/
-\____  ___  \  |
-     ||   \ |\ |
-    _||   _||_||
-'@ -split "`r?`n" | ForEach-Object {
-            Write-Host "  $_"
-            if ($fancy) { Start-Sleep -Milliseconds 30 }
+        if ($fancy) {
+            $dogTop = try { [Console]::CursorTop } catch { 0 }
+            $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
+            foreach ($line in $vtFrames['f0']) { Write-Host ("  $line").PadRight($w) -ForegroundColor White }
+            Write-Host ''
+            Write-Host '  Lupo is gone. ' -NoNewline
+            Write-Host "Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
+            Write-Host ''
+            Write-Host '  Press any key or Ctrl+C to exit' -NoNewline -ForegroundColor DarkGray
+            $endRow = try { [Console]::CursorTop } catch { $dogTop + 13 }
+            $stepVt = {
+                param([string]$name, [int]$ms)
+                if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); return $false }
+                try { [Console]::SetCursorPosition(0, $dogTop) } catch {}
+                foreach ($line in $vtFrames[$name]) {
+                    $rowText = "  $line"
+                    if ($rowText.Length -gt $w) { $rowText = $rowText.Substring(0, $w) } else { $rowText = $rowText.PadRight($w) }
+                    Write-Host $rowText -ForegroundColor White
+                }
+                try { [Console]::SetCursorPosition(0, $endRow) } catch {}
+                Start-Sleep -Milliseconds $ms
+                if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); return $false }
+                return $true
+            }
+            :vtloop while ($true) {
+                if (-not (& $stepVt 'f0' 350)) { break vtloop }
+                for ($k = 0; $k -lt 10; $k++) {
+                    if (-not (& $stepVt 'in' 140)) { break vtloop }
+                    if (-not (& $stepVt 'out' 140)) { break vtloop }
+                }
+                Start-Sleep -Milliseconds 200
+                if (-not (& $stepVt 'wag_up' 120)) { break vtloop }
+                for ($k = 0; $k -lt 20; $k++) {
+                    if (-not (& $stepVt 'wag_dn' 60)) { break vtloop }
+                    if (-not (& $stepVt 'wag_up' 60)) { break vtloop }
+                }
+            }
+            Write-Host ("`r" + (' ' * $w))
+        } else {
+            foreach ($line in $vtFrames['wag_up']) { Write-Host "  $line" }
+            Write-Host ''
+            Write-Host '  Lupo is gone. ' -NoNewline
+            Write-Host "Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
+            Write-Host ''
         }
-        Write-Host ''
-        Write-Host '  Lupo is gone. ' -NoNewline
-        Write-Host "Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
-        Write-Host ''
     } finally {
         if ($fancy) { try { [Console]::CursorVisible = $true } catch {} }
         if ($prevEnc) { try { [Console]::OutputEncoding = $prevEnc } catch {} }

@@ -16,12 +16,16 @@ if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
 fi
 
 tmp=$(mktemp -d)
-job=''
+job='' old_tty=''
 cleanup() {
   if [ -n "$job" ]; then
     pkill -P "$job" 2>/dev/null || true
     kill "$job" 2>/dev/null || true
     wait "$job" 2>/dev/null || true
+  fi
+  if [ -n "$old_tty" ]; then
+    printf '\r\033[K\n'
+    stty "$old_tty" </dev/tty 2>/dev/null || true
   fi
   [ "$fancy" = 0 ] || printf '\033[?2026l\033[?25h' # show the cursor again
   rm -rf "$tmp"
@@ -77,59 +81,158 @@ ART
   [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[3J\033[H\n'; }
 }
 
-# Two dogs chasing each other across the screen, then settling to say goodbye
-chase_dogs() {
-  printf '\n\n'
-  first=1 idx=0
-  for off in 24 21 18 15 12 9 6 3 0; do
-    pad=$(printf "%${off}s" "")
-    idx=$((idx + 1))
-    buf=$(
-      printf '\033[?2026h'
-      [ "$first" = 1 ] || printf '\r\033[4A'
-      if [ $((idx % 2)) -eq 1 ]; then
-        printf '  %s%s     __              __%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s  __/o \\_         __/o \\_%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s  \\____  \\___/    \\____  \\___/%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s     //   \\  \\       //   \\  \\%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s    _||    \\_||     _||    \\_||%s\033[K' "$bold" "$pad" "$reset"
+# Classic VT100 dogs.vt animation once everything is removed
+vt_dog_frame() {
+  case $1 in
+    f0)
+      cat <<'EOF'
+          __
+        _/ o\__,
+       /   ____/
+      /   /
+    _-   /\\   __
+ \_/   /---\\-/ o\__
+    \ |=  ___  ____/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+    in)
+      cat <<'EOF'
+          __
+        _/ -\__,
+       /   ____/
+      /   /
+     /   /\\   __
+  \_/   /--\\-/ O\__
+    |  /  ___  ____/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+    out)
+      cat <<'EOF'
+          __
+        _/ -\__,
+       /   ____/
+      /   /
+    _-   /\\   __
+  _/   /---\\-/ o\__
+ /  \ |=  ___  ____/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+    wag_dn)
+      cat <<'EOF'
+          __
+        _/ .\__,  Arrrgh
+       /   ____/    _/
+      /   /
+     /   /\\   __
+   _/   /--\\-/ *\__  Woof.
+  / |  /  ___  ____/  _/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+    *)
+      cat <<'EOF'
+          __
+        _/ .\__,  Arrrgh
+       /   ____/    _/
+      /   /
+     /   /\\   __
+  \_/   /--\\-/ *\__  Woof.
+    |  /  ___  ____/  _/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+  esac
+}
+
+draw_vt_dog() {
+  buf=$(
+    printf '\033[?2026h\r\033[13A'
+    n=0
+    vt_dog_frame "$1" | while IFS= read -r line; do
+      n=$((n + 1))
+      if [ "$n" -lt 10 ]; then
+        printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
       else
-        printf '  %s%s     __              __%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s  __/o \\_         __/o \\_%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s  \\____  \\___     \\____  \\___%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s      \\\\  \\__\\        \\\\  \\__\\%s\033[K\n' "$bold" "$pad" "$reset"
-        printf '  %s%s       \\\\_||           \\\\_||%s\033[K' "$bold" "$pad" "$reset"
+        printf '  %s%s%s\033[K' "$bold" "$line" "$reset"
       fi
-      printf '\033[?2026l'
-    )
-    printf '%s' "$buf"
-    first=0
-    sleep 0.07
-  done
-  printf '\033[2J\033[H'
+    done
+    printf '\r\033[4B\033[?2026l'
+  )
+  printf '%s' "$buf"
+}
+
+vt_key_pressed() {
+  [ "$vt_has_tty" = 1 ] || return 1
+  [ "$(dd bs=1 count=1 </dev/tty 2>/dev/null | wc -c)" -gt 0 ]
+}
+
+vt_step() {
+  vt_key_pressed && return 1
+  draw_vt_dog "$1"
+  sleep "$2"
+  vt_key_pressed && return 1
+  return 0
 }
 
 dog() {
-  [ "$fancy" = 0 ] || [ -n "$messy" ] || chase_dogs
   printf '\n'
-  while IFS= read -r line; do
-    printf '  %s%s%s\n' "$bold" "$line" "$reset"
-    [ "$fancy" = 0 ] || sleep 0.03
-  done <<'DOG'
-╭────────────────────────────────╮
-│  goodbye! sorry to see you go  │
-╰───────┬────────────────────────╯
-        │
-        __
-     __/o \_
-     \____  \
-         /   \
-   __   //\   \
-__/o \-//--\   \_/
-\____  ___  \  |
-     ||   \ |\ |
-    _||   _||_||
-DOG
+  if [ "$fancy" = 0 ]; then
+    vt_dog_frame wag_up | while IFS= read -r line; do
+      printf '  %s%s%s\n' "$bold" "$line" "$reset"
+    done
+    printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n\n' "$bold" "$reset" "$dim" "$freed" "$reset"
+    return 0
+  fi
+
+  vt_dog_frame f0 | while IFS= read -r line; do
+    printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
+  done
+  printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n' "$bold" "$reset" "$dim" "$freed" "$reset"
+  printf '\n  %sPress any key or Ctrl+C to exit%s' "$dim" "$reset"
+
+  vt_has_tty=0
+  if (: </dev/tty) 2>/dev/null; then
+    old_tty=$(stty -g </dev/tty 2>/dev/null || true)
+    stty -icanon -echo min 0 time 0 </dev/tty 2>/dev/null || true
+    vt_has_tty=1
+  fi
+
+  while :; do
+    vt_step f0 0.35 || break
+    k=0
+    while [ "$k" -lt 10 ]; do
+      vt_step in 0.14 || break 2
+      vt_step out 0.14 || break 2
+      k=$((k + 1))
+    done
+    sleep 0.20
+    vt_step wag_up 0.12 || break
+    k=0
+    while [ "$k" -lt 20 ]; do
+      vt_step wag_dn 0.06 || break 2
+      vt_step wag_up 0.06 || break 2
+      k=$((k + 1))
+    done
+    [ "$vt_has_tty" = 1 ] || break
+  done
+  if [ -n "$old_tty" ]; then
+    stty "$old_tty" </dev/tty 2>/dev/null || true
+    old_tty=''
+  fi
+  printf '\r\033[K\n'
 }
 
 # removable <path>: this user can delete it without a password
@@ -444,4 +547,3 @@ if [ "$fancy" = 1 ]; then
   fi
 fi
 dog
-printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n\n' "$bold" "$reset" "$dim" "$freed" "$reset"

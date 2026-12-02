@@ -20,12 +20,16 @@ if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
 fi
 
 tmp=$(mktemp -d)
-job=''
+job='' old_tty=''
 cleanup() {
   if [ -n "$job" ]; then
     pkill -P "$job" 2>/dev/null || true
     kill "$job" 2>/dev/null || true
     wait "$job" 2>/dev/null || true
+  fi
+  if [ -n "$old_tty" ]; then
+    printf '\r\033[K\n'
+    stty "$old_tty" </dev/tty 2>/dev/null || true
   fi
   [ "$fancy" = 0 ] || printf '\033[?2026l\033[?25h' # show the cursor again
   rm -rf "$tmp"
@@ -78,87 +82,168 @@ ART
   [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[3J\033[H\n'; }
 }
 
-# Shown once everything is installed: trot in, wag, sniff and play-bow
-dog_pose() {
-  pose=$1 pad=$2
-  case $pose in
-    wag2)
-      cat <<EOF
-${pad}        __
-${pad}     __/o \\_
-${pad}     \\____  \\
-${pad}         /   \\  _
-${pad}   __   //\\   \\/
-${pad}__/o \\-//--\\   \\
-${pad}\\____  ___  \\  |
-${pad}     /|   / |/ |
-${pad}    _/|  _/|_/|
+# Classic VT100 dogs.vt animation once everything is installed
+vt_dog_frame() {
+  case $1 in
+    f0)
+      cat <<'EOF'
+          __
+        _/ o\__,
+       /   ____/
+      /   /
+    _-   /\\   __
+ \_/   /---\\-/ o\__
+    \ |=  ___  ____/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
-    bow)
-      cat <<EOF
-${pad}
-${pad}        __
-${pad}     __/o \\_ *
-${pad}     \\____  \\
-${pad}   __    /   \\  _
-${pad}__/o \\_-//\\   \\/
-${pad}\\____  ___ \\   \\
-${pad}    //    \\ |\\ |
-${pad}   _||    _||_||
+    in)
+      cat <<'EOF'
+          __
+        _/ -\__,
+       /   ____/
+      /   /
+     /   /\\   __
+  \_/   /--\\-/ O\__
+    |  /  ___  ____/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+    out)
+      cat <<'EOF'
+          __
+        _/ -\__,
+       /   ____/
+      /   /
+    _-   /\\   __
+  _/   /---\\-/ o\__
+ /  \ |=  ___  ____/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
+EOF
+      ;;
+    wag_dn)
+      cat <<'EOF'
+          __
+        _/ .\__,  Arrrgh
+       /   ____/    _/
+      /   /
+     /   /\\   __
+   _/   /--\\-/ *\__  Woof.
+  / |  /  ___  ____/  _/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
     *)
-      cat <<EOF
-${pad}        __
-${pad}     __/o \\_
-${pad}     \\____  \\
-${pad}         /   \\
-${pad}   __   //\\   \\
-${pad}__/o \\-//--\\   \\_/
-${pad}\\____  ___  \\  |
-${pad}     ||   \\ |\\ |
-${pad}    _||   _||_||
+      cat <<'EOF'
+          __
+        _/ .\__,  Arrrgh
+       /   ____/    _/
+      /   /
+     /   /\\   __
+  \_/   /--\\-/ *\__  Woof.
+    |  /  ___  ____/  _/
+    | /| /   ||
+    ||_||    ||_
+ ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
   esac
 }
 
+draw_vt_dog() {
+  buf=$(
+    printf '\033[?2026h\r\033[%dA' "$((9 + vt_below))"
+    n=0
+    vt_dog_frame "$1" | while IFS= read -r line; do
+      n=$((n + 1))
+      if [ "$n" -lt 10 ]; then
+        printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
+      else
+        printf '  %s%s%s\033[K' "$bold" "$line" "$reset"
+      fi
+    done
+    printf '\r\033[%dB\033[?2026l' "$vt_below"
+  )
+  printf '%s' "$buf"
+}
+
+vt_key_pressed() {
+  [ "$vt_has_tty" = 1 ] || return 1
+  [ "$(dd bs=1 count=1 </dev/tty 2>/dev/null | wc -c)" -gt 0 ]
+}
+
+vt_step() {
+  vt_key_pressed && return 1
+  draw_vt_dog "$1"
+  sleep "$2"
+  vt_key_pressed && return 1
+  return 0
+}
+
 dog() {
+  printf '\n'
   if [ "$fancy" = 0 ]; then
-    printf '\n'
-    dog_pose wag1 "" | while IFS= read -r line; do
+    vt_dog_frame wag_up | while IFS= read -r line; do
       printf '  %s%s%s\n' "$bold" "$line" "$reset"
     done
+    if [ "$opened" = 1 ]; then
+      printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
+    else
+      printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+    fi
     return 0
   fi
-  printf '\n'
-  first=1
-  for step_spec in "wag1:12:0.06" "wag2:9:0.06" "wag1:6:0.06" "wag2:3:0.06" "wag1:0:0.08" "bow:0:0.10" "wag2:0:0.09" "bow:0:0.10" "wag1:0:0.09" "wag2:0:0.09" "wag1:0:0"; do
-    pose=${step_spec%%:*}
-    rest=${step_spec#*:}
-    off=${rest%%:*}
-    pause=${rest#*:}
-    pad=$(printf "%${off}s" "")
-    buf=$(
-      printf '\033[?2026h'
-      [ "$first" = 1 ] || printf '\r\033[8A'
-      n=0
-      dog_pose "$pose" "$pad" | while IFS= read -r line; do
-        n=$((n + 1))
-        if [ "$n" -lt 9 ]; then
-          printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
-        else
-          printf '  %s%s%s\033[K' "$bold" "$line" "$reset"
-        fi
-      done
-      printf '\033[?2026l'
-    )
-    printf '%s' "$buf"
-    first=0
-    [ "$pause" = 0 ] || sleep "$pause"
+
+  vt_dog_frame f0 | while IFS= read -r line; do
+    printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
   done
-  printf '\n'
+  if [ "$opened" = 1 ]; then
+    printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its dependencies.%s\n' "$bold" "$reset" "$dim" "$reset"
+    vt_below=4
+  else
+    printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+    vt_below=6
+  fi
+  printf '\n  %sPress any key or Ctrl+C to exit%s' "$dim" "$reset"
+
+  vt_has_tty=0
+  if (: </dev/tty) 2>/dev/null; then
+    old_tty=$(stty -g </dev/tty 2>/dev/null || true)
+    stty -icanon -echo min 0 time 0 </dev/tty 2>/dev/null || true
+    vt_has_tty=1
+  fi
+
+  while :; do
+    vt_step f0 0.35 || break
+    k=0
+    while [ "$k" -lt 10 ]; do
+      vt_step in 0.14 || break 2
+      vt_step out 0.14 || break 2
+      k=$((k + 1))
+    done
+    sleep 0.20
+    vt_step wag_up 0.12 || break
+    k=0
+    while [ "$k" -lt 20 ]; do
+      vt_step wag_dn 0.06 || break 2
+      vt_step wag_up 0.06 || break 2
+      k=$((k + 1))
+    done
+    [ "$vt_has_tty" = 1 ] || break
+  done
+  if [ -n "$old_tty" ]; then
+    stty "$old_tty" </dev/tty 2>/dev/null || true
+    old_tty=''
+  fi
+  printf '\r\033[K\n'
 }
 
 # One bar for the whole install, with the walking dog and stage heading above it
@@ -516,9 +601,3 @@ if [ "$fancy" = 1 ]; then
   printf '\033[2J\033[H'
 fi
 dog
-
-if [ "$opened" = 1 ]; then
-  printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
-else
-  printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
-fi

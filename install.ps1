@@ -299,75 +299,122 @@
             try { Clear-Host } catch {}
         }
         Write-Host ''
-        # The dogs trot in, wag, sniff and play-bow once everything is installed
-        $poses = @{
-            wag1 = @(
-                '        __'
-                '     __/o \_'
-                '     \____  \'
-                '         /   \'
-                '   __   //\   \'
-                '__/o \-//--\   \_/'
-                '\____  ___  \  |'
-                '     ||   \ |\ |'
-                '    _||   _||_||'
+        # Classic VT100 dogs.vt animation once everything is installed
+        $vtFrames = @{
+            f0 = @(
+                '          __'
+                '        _/ o\__,'
+                '       /   ____/'
+                '      /   /'
+                '    _-   /\\   __'
+                ' \_/   /---\\-/ o\__'
+                '    \ |=  ___  ____/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
-            wag2 = @(
-                '        __'
-                '     __/o \_'
-                '     \____  \'
-                '         /   \  _'
-                '   __   //\   \/'
-                '__/o \-//--\   \'
-                '\____  ___  \  |'
-                '     /|   / |/ |'
-                '    _/|  _/|_/|'
+            in = @(
+                '          __'
+                '        _/ -\__,'
+                '       /   ____/'
+                '      /   /'
+                '     /   /\\   __'
+                '  \_/   /--\\-/ O\__'
+                '    |  /  ___  ____/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
-            bow = @(
-                ''
-                '        __'
-                '     __/o \_ *'
-                '     \____  \'
-                '   __    /   \  _'
-                '__/o \_-//\   \/'
-                '\____  ___ \   \'
-                '    //    \ |\ |'
-                '   _||    _||_||'
+            out = @(
+                '          __'
+                '        _/ -\__,'
+                '       /   ____/'
+                '      /   /'
+                '    _-   /\\   __'
+                '  _/   /---\\-/ o\__'
+                ' /  \ |=  ___  ____/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
+            wag_up = @(
+                '          __'
+                '        _/ .\__,  Arrrgh'
+                '       /   ____/    _/'
+                '      /   /'
+                '     /   /\\   __'
+                '  \_/   /--\\-/ *\__  Woof.'
+                '    |  /  ___  ____/  _/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
+            )
+            wag_dn = @(
+                '          __'
+                '        _/ .\__,  Arrrgh'
+                '       /   ____/    _/'
+                '      /   /'
+                '     /   /\\   __'
+                '   _/   /--\\-/ *\__  Woof.'
+                '  / |  /  ___  ____/  _/'
+                '    | /| /   ||'
+                '    ||_||    ||_'
+                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
         }
         if ($fancy) {
             $dogTop = try { [Console]::CursorTop } catch { 0 }
             $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
-            foreach ($spec in @(
-                @('wag1', 12, 60), @('wag2', 9, 60), @('wag1', 6, 60), @('wag2', 3, 60),
-                @('wag1', 0, 80), @('bow', 0, 100), @('wag2', 0, 90), @('bow', 0, 100),
-                @('wag1', 0, 90), @('wag2', 0, 90), @('wag1', 0, 0)
-            )) {
+            foreach ($line in $vtFrames['f0']) { Write-Host ("  $line").PadRight($w) -ForegroundColor White }
+            Write-Host ''
+            if ($noOpen) {
+                Write-Host '  Lupo is ready. Find it in the Start menu.'
+            } else {
+                Write-Host '  Lupo is open. ' -NoNewline
+                Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
+            }
+            Write-Host ''
+            Write-Host '  Press any key or Ctrl+C to exit' -NoNewline -ForegroundColor DarkGray
+            $endRow = try { [Console]::CursorTop } catch { $dogTop + 13 }
+            $stepVt = {
+                param([string]$name, [int]$ms)
+                if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); return $false }
                 try { [Console]::SetCursorPosition(0, $dogTop) } catch {}
-                $padStr = ' ' * $spec[1]
-                foreach ($line in $poses[$spec[0]]) {
-                    $rowText = "  $padStr$line"
+                foreach ($line in $vtFrames[$name]) {
+                    $rowText = "  $line"
                     if ($rowText.Length -gt $w) { $rowText = $rowText.Substring(0, $w) } else { $rowText = $rowText.PadRight($w) }
                     Write-Host $rowText -ForegroundColor White
                 }
-                if ($spec[2] -gt 0) { Start-Sleep -Milliseconds $spec[2] }
+                try { [Console]::SetCursorPosition(0, $endRow) } catch {}
+                Start-Sleep -Milliseconds $ms
+                if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); return $false }
+                return $true
             }
-        } else {
-            foreach ($line in $poses['wag1']) { Write-Host "  $line" }
-        }
-        Write-Host ''
-        if ($noOpen) {
-            Write-Host '  Lupo is ready. Find it in the Start menu.'
-        } else {
-            Write-Host '  Lupo is open. ' -NoNewline
-            Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
-            # Close a fresh standalone window (e.g. Win+R -> powershell) so no prompt sits under the dog
-            if ($fancy -and -not $env:TERM_PROGRAM -and -not $MyInvocation.MyCommand.Path -and @(Get-History).Count -eq 0) {
-                Start-Sleep 5
-                exit
+            :vtloop while ($true) {
+                if (-not (& $stepVt 'f0' 350)) { break vtloop }
+                for ($k = 0; $k -lt 10; $k++) {
+                    if (-not (& $stepVt 'in' 140)) { break vtloop }
+                    if (-not (& $stepVt 'out' 140)) { break vtloop }
+                }
+                Start-Sleep -Milliseconds 200
+                if (-not (& $stepVt 'wag_up' 120)) { break vtloop }
+                for ($k = 0; $k -lt 20; $k++) {
+                    if (-not (& $stepVt 'wag_dn' 60)) { break vtloop }
+                    if (-not (& $stepVt 'wag_up' 60)) { break vtloop }
+                }
             }
+            Write-Host ("`r" + (' ' * $w))
+        } else {
+            foreach ($line in $vtFrames['wag_up']) { Write-Host "  $line" }
+            Write-Host ''
+            if ($noOpen) {
+                Write-Host '  Lupo is ready. Find it in the Start menu.'
+            } else {
+                Write-Host '  Lupo is open. ' -NoNewline
+                Write-Host 'The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
+            }
+            Write-Host ''
         }
-        Write-Host ''
     } catch {
         # No "exit": under "irm | iex" that would close your window
         if ($ui.drawn) { Write-Host '' }
