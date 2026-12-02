@@ -389,14 +389,15 @@
             )
         }
         if ($fancy) {
-            $dogTop = try { [Console]::CursorTop } catch { 0 }
             $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
+            for ($r = 0; $r -lt 13; $r++) { Write-Host '' }
+            $endRow = try { [Console]::CursorTop } catch { 13 }
+            $dogTop = [Math]::Max(0, $endRow - 13)
+            try { [Console]::SetCursorPosition(0, $dogTop) } catch {}
             foreach ($line in $vtFrames['f0']) { Write-Host ("  $line").PadRight($w) -ForegroundColor White }
             Write-Host ''
-            Write-Host '  Lupo is gone. ' -NoNewline
-            Write-Host "Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
-            Write-Host ''
-            Write-Host '  Press any key or Ctrl+C to exit' -NoNewline -ForegroundColor DarkGray
+            Write-Host '  Lupo is gone.'
+            Write-Host "  Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
             $endRow = try { [Console]::CursorTop } catch { $dogTop + 13 }
             $stepVt = {
                 param([string]$name, [int]$ms)
@@ -425,12 +426,12 @@
                     if (-not (& $stepVt 'wag_up' 60)) { break vtloop }
                 }
             }
-            Write-Host ("`r" + (' ' * $w))
+            Write-Host ''
         } else {
             foreach ($line in $vtFrames['wag_up']) { Write-Host "  $line" }
             Write-Host ''
-            Write-Host '  Lupo is gone. ' -NoNewline
-            Write-Host "Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
+            Write-Host '  Lupo is gone.'
+            Write-Host "  Freed $freed. Your downloaded videos and music were not touched." -ForegroundColor DarkGray
             Write-Host ''
         }
     } finally {

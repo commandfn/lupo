@@ -28,7 +28,7 @@ cleanup() {
     wait "$job" 2>/dev/null || true
   fi
   if [ -n "$old_tty" ]; then
-    printf '\r\033[K\n'
+    printf '\n'
     stty "$old_tty" </dev/tty 2>/dev/null || true
   fi
   [ "$fancy" = 0 ] || printf '\033[?2026l\033[?25h' # show the cursor again
@@ -160,7 +160,7 @@ EOF
 
 draw_vt_dog() {
   buf=$(
-    printf '\033[?2026h\r\033[%dA' "$((9 + vt_below))"
+    printf '\033[?2026h\r\033[13A'
     n=0
     vt_dog_frame "$1" | while IFS= read -r line; do
       n=$((n + 1))
@@ -170,7 +170,7 @@ draw_vt_dog() {
         printf '  %s%s%s\033[K' "$bold" "$line" "$reset"
       fi
     done
-    printf '\r\033[%dB\033[?2026l' "$vt_below"
+    printf '\r\033[4B\033[?2026l'
   )
   printf '%s' "$buf"
 }
@@ -195,9 +195,9 @@ dog() {
       printf '  %s%s%s\n' "$bold" "$line" "$reset"
     done
     if [ "$opened" = 1 ]; then
-      printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
+      printf '\n  %sLupo is open.%s\n  %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
     else
-      printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+      printf '\n  %sLupo is ready.%s\n  Start it with: %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
     fi
     return 0
   fi
@@ -206,13 +206,10 @@ dog() {
     printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
   done
   if [ "$opened" = 1 ]; then
-    printf '\n  %sLupo is open.%s %sThe first start takes a minute while it gets its dependencies.%s\n' "$bold" "$reset" "$dim" "$reset"
-    vt_below=4
+    printf '\n  %sLupo is open.%s\n  %sThe first start takes a minute while it gets its dependencies.%s\n' "$bold" "$reset" "$dim" "$reset"
   else
-    printf '\n  %sLupo is ready.%s Start it with:\n\n  %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
-    vt_below=6
+    printf '\n  %sLupo is ready.%s\n  Start it with: %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
   fi
-  printf '\n  %sPress any key or Ctrl+C to exit%s' "$dim" "$reset"
 
   vt_has_tty=0
   if (: </dev/tty) 2>/dev/null; then
@@ -243,7 +240,7 @@ dog() {
     stty "$old_tty" </dev/tty 2>/dev/null || true
     old_tty=''
   fi
-  printf '\r\033[K\n'
+  printf '\n'
 }
 
 # One bar for the whole install, with the walking dog and stage heading above it

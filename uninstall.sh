@@ -24,7 +24,7 @@ cleanup() {
     wait "$job" 2>/dev/null || true
   fi
   if [ -n "$old_tty" ]; then
-    printf '\r\033[K\n'
+    printf '\n'
     stty "$old_tty" </dev/tty 2>/dev/null || true
   fi
   [ "$fancy" = 0 ] || printf '\033[?2026l\033[?25h' # show the cursor again
@@ -193,15 +193,14 @@ dog() {
     vt_dog_frame wag_up | while IFS= read -r line; do
       printf '  %s%s%s\n' "$bold" "$line" "$reset"
     done
-    printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n\n' "$bold" "$reset" "$dim" "$freed" "$reset"
+    printf '\n  %sLupo is gone.%s\n  %sFreed %s. Your downloaded videos and music were not touched.%s\n\n' "$bold" "$reset" "$dim" "$freed" "$reset"
     return 0
   fi
 
   vt_dog_frame f0 | while IFS= read -r line; do
     printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
   done
-  printf '\n  %sLupo is gone.%s %sFreed %s. Your downloaded videos and music were not touched.%s\n' "$bold" "$reset" "$dim" "$freed" "$reset"
-  printf '\n  %sPress any key or Ctrl+C to exit%s' "$dim" "$reset"
+  printf '\n  %sLupo is gone.%s\n  %sFreed %s. Your downloaded videos and music were not touched.%s\n' "$bold" "$reset" "$dim" "$freed" "$reset"
 
   vt_has_tty=0
   if (: </dev/tty) 2>/dev/null; then
@@ -232,7 +231,7 @@ dog() {
     stty "$old_tty" </dev/tty 2>/dev/null || true
     old_tty=''
   fi
-  printf '\r\033[K\n'
+  printf '\n'
 }
 
 # removable <path>: this user can delete it without a password

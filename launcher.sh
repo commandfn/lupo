@@ -25,6 +25,10 @@ restore_tty() {
 }
 trap restore_tty EXIT
 trap 'exit 130' INT TERM
+if [ "$fancy" = 1 ]; then
+  printf '\033[2J\033[3J\033[H\033[?25l'
+  stty -icanon -echo min 1 time 0 </dev/tty
+fi
 
 installed_version() {
   if [ -n "${LUPO_INSTALLED_VERSION:-}" ]; then
@@ -188,8 +192,6 @@ render() {
 }
 
 if [ "$fancy" = 1 ]; then
-  printf '\033[2J\033[3J\033[H\033[?25l'
-  stty -icanon -echo min 1 time 0 </dev/tty
   esc_ch=$(printf '\033')
   cr_ch=$(printf '\r')
   etx_ch=$(printf '\003')
