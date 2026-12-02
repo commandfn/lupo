@@ -77,8 +77,40 @@ ART
   [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[3J\033[H\n'; }
 }
 
-# Shown at the end, eyes closed, saying goodbye
+# Two dogs chasing each other across the screen, then settling to say goodbye
+chase_dogs() {
+  printf '\n\n'
+  first=1 idx=0
+  for off in 24 21 18 15 12 9 6 3 0; do
+    pad=$(printf "%${off}s" "")
+    idx=$((idx + 1))
+    buf=$(
+      printf '\033[?2026h'
+      [ "$first" = 1 ] || printf '\r\033[4A'
+      if [ $((idx % 2)) -eq 1 ]; then
+        printf '  %s%s     __              __%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s  __/o \\_         __/o \\_%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s  \\____  \\___/    \\____  \\___/%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s     //   \\  \\       //   \\  \\%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s    _||    \\_||     _||    \\_||%s\033[K' "$bold" "$pad" "$reset"
+      else
+        printf '  %s%s     __              __%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s  __/o \\_         __/o \\_%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s  \\____  \\___     \\____  \\___%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s      \\\\  \\__\\        \\\\  \\__\\%s\033[K\n' "$bold" "$pad" "$reset"
+        printf '  %s%s       \\\\_||           \\\\_||%s\033[K' "$bold" "$pad" "$reset"
+      fi
+      printf '\033[?2026l'
+    )
+    printf '%s' "$buf"
+    first=0
+    sleep 0.07
+  done
+  printf '\033[2J\033[H'
+}
+
 dog() {
+  [ "$fancy" = 0 ] || [ -n "$messy" ] || chase_dogs
   printf '\n'
   while IFS= read -r line; do
     printf '  %s%s%s\n' "$bold" "$line" "$reset"

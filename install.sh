@@ -78,23 +78,87 @@ ART
   [ "$fancy" = 0 ] || { printf '\033[?25l'; sleep 1.1; printf '\033[2J\033[3J\033[H\n'; }
 }
 
-# Shown once everything is installed, as Lupo starts
+# Shown once everything is installed: trot in, wag, sniff and play-bow
+dog_pose() {
+  pose=$1 pad=$2
+  case $pose in
+    wag2)
+      cat <<EOF
+${pad}        __
+${pad}     __/o \\_
+${pad}     \\____  \\
+${pad}         /   \\  _
+${pad}   __   //\\   \\/
+${pad}__/o \\-//--\\   \\
+${pad}\\____  ___  \\  |
+${pad}     /|   / |/ |
+${pad}    _/|  _/|_/|
+EOF
+      ;;
+    bow)
+      cat <<EOF
+${pad}
+${pad}        __
+${pad}     __/o \\_ *
+${pad}     \\____  \\
+${pad}   __    /   \\  _
+${pad}__/o \\_-//\\   \\/
+${pad}\\____  ___ \\   \\
+${pad}    //    \\ |\\ |
+${pad}   _||    _||_||
+EOF
+      ;;
+    *)
+      cat <<EOF
+${pad}        __
+${pad}     __/o \\_
+${pad}     \\____  \\
+${pad}         /   \\
+${pad}   __   //\\   \\
+${pad}__/o \\-//--\\   \\_/
+${pad}\\____  ___  \\  |
+${pad}     ||   \\ |\\ |
+${pad}    _||   _||_||
+EOF
+      ;;
+  esac
+}
+
 dog() {
+  if [ "$fancy" = 0 ]; then
+    printf '\n'
+    dog_pose wag1 "" | while IFS= read -r line; do
+      printf '  %s%s%s\n' "$bold" "$line" "$reset"
+    done
+    return 0
+  fi
   printf '\n'
-  while IFS= read -r line; do
-    printf '  %s%s%s\n' "$bold" "$line" "$reset"
-    [ "$fancy" = 0 ] || sleep 0.03
-  done <<'DOG'
-        __
-     __/o \_
-     \____  \
-         /   \
-   __   //\   \
-__/o \-//--\   \_/
-\____  ___  \  |
-     ||   \ |\ |
-    _||   _||_||
-DOG
+  first=1
+  for step_spec in "wag1:12:0.06" "wag2:9:0.06" "wag1:6:0.06" "wag2:3:0.06" "wag1:0:0.08" "bow:0:0.10" "wag2:0:0.09" "bow:0:0.10" "wag1:0:0.09" "wag2:0:0.09" "wag1:0:0"; do
+    pose=${step_spec%%:*}
+    rest=${step_spec#*:}
+    off=${rest%%:*}
+    pause=${rest#*:}
+    pad=$(printf "%${off}s" "")
+    buf=$(
+      printf '\033[?2026h'
+      [ "$first" = 1 ] || printf '\r\033[8A'
+      n=0
+      dog_pose "$pose" "$pad" | while IFS= read -r line; do
+        n=$((n + 1))
+        if [ "$n" -lt 9 ]; then
+          printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
+        else
+          printf '  %s%s%s\033[K' "$bold" "$line" "$reset"
+        fi
+      done
+      printf '\033[?2026l'
+    )
+    printf '%s' "$buf"
+    first=0
+    [ "$pause" = 0 ] || sleep "$pause"
+  done
+  printf '\n'
 }
 
 # One bar for the whole install, with the walking dog and stage heading above it

@@ -321,6 +321,38 @@
                     Start-Sleep -Milliseconds 100
                 }
                 try { Clear-Host } catch {}
+                Write-Host ''
+                Write-Host ''
+                $chaseTop = try { [Console]::CursorTop } catch { 0 }
+                $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
+                $runA = @(
+                    '     __              __'
+                    '  __/o \_         __/o \_'
+                    '  \____  \___/    \____  \___/'
+                    '     //   \  \       //   \  \'
+                    '    _||    \_||     _||    \_||'
+                )
+                $runB = @(
+                    '     __              __'
+                    '  __/o \_         __/o \_'
+                    '  \____  \___     \____  \___'
+                    '      \\  \__\        \\  \__\'
+                    '       \\_||           \\_||'
+                )
+                $idx = 0
+                foreach ($off in 24, 21, 18, 15, 12, 9, 6, 3, 0) {
+                    $idx++
+                    try { [Console]::SetCursorPosition(0, $chaseTop) } catch {}
+                    $padStr = ' ' * $off
+                    $frameLines = if (($idx % 2) -eq 1) { $runA } else { $runB }
+                    foreach ($line in $frameLines) {
+                        $rowText = "  $padStr$line"
+                        if ($rowText.Length -gt $w) { $rowText = $rowText.Substring(0, $w) } else { $rowText = $rowText.PadRight($w) }
+                        Write-Host $rowText -ForegroundColor White
+                    }
+                    Start-Sleep -Milliseconds 70
+                }
+                try { Clear-Host } catch {}
             } else {
                 ClearWalk
             }

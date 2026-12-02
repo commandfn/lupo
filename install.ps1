@@ -299,20 +299,61 @@
             try { Clear-Host } catch {}
         }
         Write-Host ''
-        # The dog arrives once everything is installed, as Lupo starts
-        @'
-        __
-     __/o \_
-     \____  \
-         /   \
-   __   //\   \
-__/o \-//--\   \_/
-\____  ___  \  |
-     ||   \ |\ |
-    _||   _||_||
-'@ -split "`r?`n" | ForEach-Object {
-            Write-Host "  $_"
-            if ($fancy) { Start-Sleep -Milliseconds 30 }
+        # The dogs trot in, wag, sniff and play-bow once everything is installed
+        $poses = @{
+            wag1 = @(
+                '        __'
+                '     __/o \_'
+                '     \____  \'
+                '         /   \'
+                '   __   //\   \'
+                '__/o \-//--\   \_/'
+                '\____  ___  \  |'
+                '     ||   \ |\ |'
+                '    _||   _||_||'
+            )
+            wag2 = @(
+                '        __'
+                '     __/o \_'
+                '     \____  \'
+                '         /   \  _'
+                '   __   //\   \/'
+                '__/o \-//--\   \'
+                '\____  ___  \  |'
+                '     /|   / |/ |'
+                '    _/|  _/|_/|'
+            )
+            bow = @(
+                ''
+                '        __'
+                '     __/o \_ *'
+                '     \____  \'
+                '   __    /   \  _'
+                '__/o \_-//\   \/'
+                '\____  ___ \   \'
+                '    //    \ |\ |'
+                '   _||    _||_||'
+            )
+        }
+        if ($fancy) {
+            $dogTop = try { [Console]::CursorTop } catch { 0 }
+            $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
+            foreach ($spec in @(
+                @('wag1', 12, 60), @('wag2', 9, 60), @('wag1', 6, 60), @('wag2', 3, 60),
+                @('wag1', 0, 80), @('bow', 0, 100), @('wag2', 0, 90), @('bow', 0, 100),
+                @('wag1', 0, 90), @('wag2', 0, 90), @('wag1', 0, 0)
+            )) {
+                try { [Console]::SetCursorPosition(0, $dogTop) } catch {}
+                $padStr = ' ' * $spec[1]
+                foreach ($line in $poses[$spec[0]]) {
+                    $rowText = "  $padStr$line"
+                    if ($rowText.Length -gt $w) { $rowText = $rowText.Substring(0, $w) } else { $rowText = $rowText.PadRight($w) }
+                    Write-Host $rowText -ForegroundColor White
+                }
+                if ($spec[2] -gt 0) { Start-Sleep -Milliseconds $spec[2] }
+            }
+        } else {
+            foreach ($line in $poses['wag1']) { Write-Host "  $line" }
         }
         Write-Host ''
         if ($noOpen) {
