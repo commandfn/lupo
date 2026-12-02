@@ -96,7 +96,6 @@ vt_dog_frame() {
     \ |=  ___  ____/
     | /| /   ||
     ||_||    ||_
- ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
     in)
@@ -110,7 +109,6 @@ EOF
     |  /  ___  ____/
     | /| /   ||
     ||_||    ||_
- ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
     out)
@@ -124,7 +122,6 @@ EOF
  /  \ |=  ___  ____/
     | /| /   ||
     ||_||    ||_
- ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
     wag_dn)
@@ -138,7 +135,6 @@ EOF
   / |  /  ___  ____/  _/
     | /| /   ||
     ||_||    ||_
- ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
     *)
@@ -152,7 +148,6 @@ EOF
     |  /  ___  ____/  _/
     | /| /   ||
     ||_||    ||_
- ~~~~~~~~~~~~~~~~~~~~~~~~~
 EOF
       ;;
   esac
@@ -160,11 +155,11 @@ EOF
 
 draw_vt_dog() {
   buf=$(
-    printf '\033[?2026h\r\033[13A'
+    printf '\033[?2026h\r\033[12A'
     n=0
     vt_dog_frame "$1" | while IFS= read -r line; do
       n=$((n + 1))
-      if [ "$n" -lt 10 ]; then
+      if [ "$n" -lt 9 ]; then
         printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
       else
         printf '  %s%s%s\033[K' "$bold" "$line" "$reset"
@@ -195,9 +190,9 @@ dog() {
       printf '  %s%s%s\n' "$bold" "$line" "$reset"
     done
     if [ "$opened" = 1 ]; then
-      printf '\n  %sLupo is open.%s\n  %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
+      printf '\n      %sLupo is open.%s\n      %sThe first start takes a minute while it gets its dependencies.%s\n\n' "$bold" "$reset" "$dim" "$reset"
     else
-      printf '\n  %sLupo is ready.%s\n  Start it with: %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+      printf '\n      %sLupo is ready.%s\n      Start it with: %s%s%s\n\n' "$bold" "$reset" "$accent" "$launch" "$reset"
     fi
     return 0
   fi
@@ -206,9 +201,9 @@ dog() {
     printf '  %s%s%s\033[K\n' "$bold" "$line" "$reset"
   done
   if [ "$opened" = 1 ]; then
-    printf '\n  %sLupo is open.%s\n  %sThe first start takes a minute while it gets its dependencies.%s\n' "$bold" "$reset" "$dim" "$reset"
+    printf '\n      %sLupo is open.%s\n      %sThe first start takes a minute while it gets its dependencies.%s\n' "$bold" "$reset" "$dim" "$reset"
   else
-    printf '\n  %sLupo is ready.%s\n  Start it with: %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
+    printf '\n      %sLupo is ready.%s\n      Start it with: %s%s%s\n' "$bold" "$reset" "$accent" "$launch" "$reset"
   fi
 
   vt_has_tty=0

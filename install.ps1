@@ -311,7 +311,6 @@
                 '    \ |=  ___  ____/'
                 '    | /| /   ||'
                 '    ||_||    ||_'
-                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
             in = @(
                 '          __'
@@ -323,7 +322,6 @@
                 '    |  /  ___  ____/'
                 '    | /| /   ||'
                 '    ||_||    ||_'
-                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
             out = @(
                 '          __'
@@ -335,7 +333,6 @@
                 ' /  \ |=  ___  ____/'
                 '    | /| /   ||'
                 '    ||_||    ||_'
-                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
             wag_up = @(
                 '          __'
@@ -347,7 +344,6 @@
                 '    |  /  ___  ____/  _/'
                 '    | /| /   ||'
                 '    ||_||    ||_'
-                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
             wag_dn = @(
                 '          __'
@@ -359,25 +355,24 @@
                 '  / |  /  ___  ____/  _/'
                 '    | /| /   ||'
                 '    ||_||    ||_'
-                ' ~~~~~~~~~~~~~~~~~~~~~~~~~'
             )
         }
         if ($fancy) {
             $w = try { [Math]::Max(45, [Console]::WindowWidth - 1) } catch { 79 }
-            for ($r = 0; $r -lt 13; $r++) { Write-Host '' }
-            $endRow = try { [Console]::CursorTop } catch { 13 }
-            $dogTop = [Math]::Max(0, $endRow - 13)
+            for ($r = 0; $r -lt 12; $r++) { Write-Host '' }
+            $endRow = try { [Console]::CursorTop } catch { 12 }
+            $dogTop = [Math]::Max(0, $endRow - 12)
             try { [Console]::SetCursorPosition(0, $dogTop) } catch {}
             foreach ($line in $vtFrames['f0']) { Write-Host ("  $line").PadRight($w) -ForegroundColor White }
             Write-Host ''
             if ($noOpen) {
-                Write-Host '  Lupo is ready.'
-                Write-Host '  Find it in the Start menu.' -ForegroundColor DarkGray
+                Write-Host '      Lupo is ready.'
+                Write-Host '      Find it in the Start menu.' -ForegroundColor DarkGray
             } else {
-                Write-Host '  Lupo is open.'
-                Write-Host '  The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
+                Write-Host '      Lupo is open.'
+                Write-Host '      The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
             }
-            $endRow = try { [Console]::CursorTop } catch { $dogTop + 13 }
+            $endRow = try { [Console]::CursorTop } catch { $dogTop + 12 }
             $stepVt = {
                 param([string]$name, [int]$ms)
                 if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); return $false }
@@ -410,11 +405,11 @@
             foreach ($line in $vtFrames['wag_up']) { Write-Host "  $line" }
             Write-Host ''
             if ($noOpen) {
-                Write-Host '  Lupo is ready.'
-                Write-Host '  Find it in the Start menu.' -ForegroundColor DarkGray
+                Write-Host '      Lupo is ready.'
+                Write-Host '      Find it in the Start menu.' -ForegroundColor DarkGray
             } else {
-                Write-Host '  Lupo is open.'
-                Write-Host '  The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
+                Write-Host '      Lupo is open.'
+                Write-Host '      The first start takes a minute while it gets its dependencies.' -ForegroundColor DarkGray
             }
             Write-Host ''
         }
