@@ -1,5 +1,5 @@
 # Installs the Lupo desktop app on Windows (PowerShell):
-#   irm https://raw.githubusercontent.com/commandfn/lupo/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/marcusccp/lupo/main/install.ps1 | iex
 # Running it again updates Lupo, then opens it ($env:LUPO_NO_OPEN = 1 doesn't).
 # $env:LUPO_DIR overrides where it goes.
 # $env:LUPO_ARCHIVE installs a local .zip instead of downloading one.
@@ -149,7 +149,7 @@
         Draw $state
     }
 
-    $repo = 'commandfn/lupo'
+    $repo = 'marcusccp/lupo'
     $tmp = $null
     $state = 'getting ready'
 

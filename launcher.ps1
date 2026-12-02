@@ -1,5 +1,5 @@
 # Interactive menu to install, update or uninstall the Lupo desktop app on Windows:
-#   irm https://raw.githubusercontent.com/commandfn/lupo/main/launcher.ps1 | iex
+#   irm https://raw.githubusercontent.com/marcusccp/lupo/main/launcher.ps1 | iex
 
 & {
     $ErrorActionPreference = 'Stop'
@@ -7,7 +7,7 @@
     $prevProto = [Net.ServicePointManager]::SecurityProtocol
     [Net.ServicePointManager]::SecurityProtocol = $prevProto -bor [Net.SecurityProtocolType]::Tls12
 
-    $repo = 'commandfn/lupo'
+    $repo = 'marcusccp/lupo'
     $url = "https://github.com/$repo"
     $noColor = [bool]$env:NO_COLOR
 

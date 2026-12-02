@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs the Lupo desktop app on macOS or Linux:
-#   curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/marcusccp/lupo/main/install.sh | sh
 # Running it again updates Lupo, then opens it (LUPO_NO_OPEN=1 doesn't).
 # LUPO_DIR overrides where it goes, NO_COLOR turns colour off.
 # LUPO_ARCHIVE installs a local .tar.gz instead of downloading one.
 set -eu
 HOME="${HOME:-$(eval echo ~"$(id -un)")}"
 
-repo="commandfn/lupo"
+repo="marcusccp/lupo"
 
 # Colour and animation only on a real terminal, so logs stay plain
 fancy=0 bold='' dim='' red='' accent='' reset=''

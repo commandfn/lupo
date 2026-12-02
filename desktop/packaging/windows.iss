@@ -4,8 +4,8 @@
 AppId={{6F0C2B7A-4E1D-4B8E-9C53-2A7F1D9E4C10}
 AppName=Lupo
 AppVersion={#Version}
-AppPublisher=commandfn
-AppPublisherURL=https://github.com/commandfn/lupo
+AppPublisher=marcusccp
+AppPublisherURL=https://github.com/marcusccp/lupo
 DefaultDirName={autopf}\Lupo
 DisableProgramGroupPage=yes
 DisableDirPage=auto

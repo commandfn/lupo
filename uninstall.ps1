@@ -1,6 +1,6 @@
 # Removes the Lupo desktop app from Windows (PowerShell), with everything it left behind,
 # registry entries included:
-#   irm https://raw.githubusercontent.com/commandfn/lupo/main/uninstall.ps1 | iex
+#   irm https://raw.githubusercontent.com/marcusccp/lupo/main/uninstall.ps1 | iex
 # Downloaded videos and music are never touched. $env:LUPO_DIR is checked too, if you set it.
 
 # A script block, so "irm | iex" leaves no variables or settings behind in your window

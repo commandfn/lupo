@@ -30,12 +30,12 @@ cat > "$work/deb/DEBIAN/control" <<CONTROL
 Package: lupo
 Version: $version
 Architecture: $deb
-Maintainer: commandfn <commandfn@users.noreply.github.com>
+Maintainer: marcusccp <marcusccp@users.noreply.github.com>
 Depends: libc6 (>= 2.35), libfontconfig1, libfreetype6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libvulkan1, mesa-vulkan-drivers | nvidia-driver, curl, ca-certificates
 Recommends: fonts-noto-cjk
 Section: video
 Priority: optional
-Homepage: https://github.com/commandfn/lupo
+Homepage: https://github.com/marcusccp/lupo
 Description: Video and audio downloader
  Downloads videos and audio from YouTube and many other sites.
 CONTROL
@@ -50,7 +50,7 @@ Version: $version
 Release: 1
 Summary: Video and audio downloader
 License: MIT
-URL: https://github.com/commandfn/lupo
+URL: https://github.com/marcusccp/lupo
 Requires: curl, ca-certificates, vulkan-loader, mesa-vulkan-drivers, libxkbcommon-x11
 Recommends: google-noto-sans-cjk-fonts
 %description

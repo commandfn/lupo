@@ -1,6 +1,6 @@
 #!/bin/sh
 # Removes the Lupo desktop app from macOS or Linux, with everything it left behind:
-#   curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/uninstall.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/marcusccp/lupo/main/uninstall.sh | sh
 # Downloaded videos and music are never touched. NO_COLOR turns colour off.
 # LUPO_APPLICATIONS replaces /Applications, for testing this script.
 set -eu

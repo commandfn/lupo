@@ -10,12 +10,12 @@ Pick your computer, download, open.
 
 | macOS | Windows | Linux |
 |---|---|---|
-| [Mac (ARM64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-macos-arm64.dmg) | [Windows (x64) (System)](https://github.com/commandfn/lupo/releases/latest/download/lupo-windows-x64-setup.exe) | [.deb (ARM64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-linux-arm64.deb) |
-| [Mac (x64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-macos-x64.dmg) | [Windows (x64) (User)](https://github.com/commandfn/lupo/releases/latest/download/lupo-windows-x64-user-setup.exe) | [.deb (x64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-linux-x64.deb) |
-| [Mac Universal](https://github.com/commandfn/lupo/releases/latest/download/lupo-macos-universal.dmg) | [Windows (ARM64) (System)](https://github.com/commandfn/lupo/releases/latest/download/lupo-windows-arm64-setup.exe) | [RPM (ARM64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-linux-arm64.rpm) |
-|  | [Windows (ARM64) (User)](https://github.com/commandfn/lupo/releases/latest/download/lupo-windows-arm64-user-setup.exe) | [RPM (x64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-linux-x64.rpm) |
-|  |  | [AppImage (ARM64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-linux-arm64.AppImage) |
-|  |  | [AppImage (x64)](https://github.com/commandfn/lupo/releases/latest/download/lupo-linux-x64.AppImage) |
+| [Mac (ARM64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-macos-arm64.dmg) | [Windows (x64) (System)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-windows-x64-setup.exe) | [.deb (ARM64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-linux-arm64.deb) |
+| [Mac (x64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-macos-x64.dmg) | [Windows (x64) (User)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-windows-x64-user-setup.exe) | [.deb (x64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-linux-x64.deb) |
+| [Mac Universal](https://github.com/marcusccp/lupo/releases/latest/download/lupo-macos-universal.dmg) | [Windows (ARM64) (System)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-windows-arm64-setup.exe) | [RPM (ARM64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-linux-arm64.rpm) |
+|  | [Windows (ARM64) (User)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-windows-arm64-user-setup.exe) | [RPM (x64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-linux-x64.rpm) |
+|  |  | [AppImage (ARM64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-linux-arm64.AppImage) |
+|  |  | [AppImage (x64)](https://github.com/marcusccp/lupo/releases/latest/download/lupo-linux-x64.AppImage) |
 
 Not sure? Mac: **Mac Universal**. Windows: **Windows (x64) (User)**.
 
@@ -33,13 +33,13 @@ The first start takes a minute while Lupo gets its dependencies. After that, Lup
 Mac and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/launcher.sh | sh
+curl -fsSL https://raw.githubusercontent.com/marcusccp/lupo/main/launcher.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/commandfn/lupo/main/launcher.ps1 | iex
+irm https://raw.githubusercontent.com/marcusccp/lupo/main/launcher.ps1 | iex
 ```
 
 A menu opens: **Install** gets the newest version (or updates yours), **Uninstall** removes Lupo and everything it left behind (settings, dependencies, shortcuts, and on Windows its registry entries). Your downloaded videos and music stay.

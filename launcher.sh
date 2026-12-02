@@ -1,11 +1,11 @@
 #!/bin/sh
 # Interactive menu to install, update or uninstall the Lupo desktop app:
-#   curl -fsSL https://raw.githubusercontent.com/commandfn/lupo/main/launcher.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/marcusccp/lupo/main/launcher.sh | sh
 # NO_COLOR turns colour off.
 set -eu
 HOME="${HOME:-$(eval echo ~"$(id -un)")}"
 
-repo="commandfn/lupo"
+repo="marcusccp/lupo"
 url="https://github.com/$repo"
 
 # Colour and interactive cursor only on a real terminal with a tty

@@ -15,7 +15,7 @@ use crate::{
     tools::{self, Report},
 };
 
-const REPO: &str = "https://github.com/commandfn/lupo";
+const REPO: &str = "https://github.com/marcusccp/lupo";
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
 /// What on disk an update replaces.
@@ -232,8 +232,8 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(release_version("https://github.com/commandfn/lupo/releases/tag/desktop-v0.1.1\n"), Some("0.1.1".into()));
-        for bad in ["", "https://github.com/commandfn/lupo/releases", "x/tag/desktop-v1.2", "x/tag/desktop-v1.2.3.4", "x/tag/desktop-v../../x", "x/tag/desktop-v+1.2.3"] {
+        assert_eq!(release_version("https://github.com/marcusccp/lupo/releases/tag/desktop-v0.1.1\n"), Some("0.1.1".into()));
+        for bad in ["", "https://github.com/marcusccp/lupo/releases", "x/tag/desktop-v1.2", "x/tag/desktop-v1.2.3.4", "x/tag/desktop-v../../x", "x/tag/desktop-v+1.2.3"] {
             assert_eq!(release_version(bad), None, "{bad}");
         }
         assert!(newer("0.1.1", "0.1.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.99"));
