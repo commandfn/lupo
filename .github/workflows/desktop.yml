@@ -130,9 +130,9 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: bin-macos-arm64, path: desktop/bin/arm64 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: bin-macos-x64, path: desktop/bin/x64 }
       - name: Package arm64, x64 and universal
         run: |
@@ -171,7 +171,7 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: "bin-linux-${{ matrix.arch }}", path: desktop/bin }
       - name: Package deb, rpm, AppImage and tar.gz
         run: |
@@ -224,9 +224,9 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: bin-windows-x64, path: desktop/bin/x64 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: bin-windows-arm64, path: desktop/bin/arm64 }
       - name: Package setup (system and user) and zip
         run: |
@@ -259,7 +259,7 @@ jobs:
     needs: windows
     runs-on: windows-11-arm
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: pkg-windows }
       - name: Run both ARM64 installers
         shell: pwsh
@@ -284,7 +284,7 @@ jobs:
             desktop/CHANGELOG.md
             desktop/packaging/notes.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: pkg-*
           merge-multiple: true
