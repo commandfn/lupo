@@ -109,14 +109,14 @@ jobs:
           if ($app.HasExited) { throw "lupo exited with code $($app.ExitCode)" }
           Stop-Process $app
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: shot-${{ matrix.name }}
           path: screenshot.png
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-${{ matrix.name }}
           path: desktop/target/${{ matrix.target }}/release/lupo${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -150,7 +150,7 @@ jobs:
             hdiutil detach -quiet "mnt-$name"
           done
           test "$(lipo -archs bin/lupo-universal | wc -w)" -eq 2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pkg-macos
           path: |
@@ -206,7 +206,7 @@ jobs:
             ./lupo-linux-${{ matrix.arch }}.AppImage & app=$!
             sleep 15
             kill -0 $app && kill $app'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pkg-linux-${{ matrix.arch }}
           path: |
@@ -248,7 +248,7 @@ jobs:
             if (-not (Test-Path "$($installs[$setup])\lupo.exe")) { throw "$setup installed nothing" }
             Write-Host "$setup -> $($installs[$setup])"
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pkg-windows
           path: |
